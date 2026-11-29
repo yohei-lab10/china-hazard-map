@@ -63,6 +63,8 @@
   #reportView:empty { left: -99999px; }
   #reportView { font-family: 'Noto Sans JP','Montserrat','Inter',sans-serif; color: #0E1F12; background: #fff; }
   #reportView .rpt-page { max-width: 720px; margin: 0 auto; padding: 22px 28px 18px; background: #fff; }
+  /* 【2026年11月追加】iPhoneのSafariが一部の段落の文字を自動で拡大し、レポートが縦に伸びるのを防ぐ */
+  #reportView, #reportView * { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
   /* --- ヘッダー: 細い罫線と大きめの余白で誌面らしさを出す --- */
   #reportView .rpt-head {
@@ -3840,6 +3842,22 @@ function rptAdjustBreak(idealCut, zones, cursor) {
   return idealCut;
 }
 
+// 【2026年11月追加】拠点の2枚目は内容が長く、A4 1枚に収める縮小で1枚目より幅が狭くなっていた。
+// 2枚目はレイアウトの横幅を先に広げ(文章の折り返しが減って縦が縮む)、1枚目と同じ幅の割合で
+// 収まる幅を探す。frac は1枚目が紙の横幅に占める割合(0〜1)。上限幅でも収まらない場合は
+// 描画側で縦に合わせて縮小する(はみ出して切れることはない)。
+const RPT_MAX_LAYOUT_PX = 1440;
+function rptWidenToMatch(pageEl, frac) {
+  const maxRatio = 297 / 210 / frac; // 収まる「高さ÷幅」の上限
+  let w = pageEl.offsetWidth;
+  pageEl.style.maxWidth = 'none';
+  pageEl.style.width = `${w}px`;
+  while (pageEl.offsetHeight / w > maxRatio && w < RPT_MAX_LAYOUT_PX) {
+    w += 4;
+    pageEl.style.width = `${w}px`;
+  }
+}
+
 async function generateIntegratedReport() {
   const btn = document.getElementById('reportGenerateBtn');
   const status = document.getElementById('reportStatus');
@@ -3882,6 +3900,7 @@ async function generateIntegratedReport() {
     const HTML2CANVAS_SCALE = 2;
     let pdf = null;
     const pages = document.querySelectorAll('#reportView .rpt-page');
+    let leadFrac = 1; // 直前の1枚目が紙の横幅に占める割合(2枚目の幅合わせに使う)
     for (let i = 0; i < pages.length; i++) {
       // 【2026年9月改訂】従来は各拠点1ページぶんの全内容を改ページなしで1枚の縦長ページに
       // 収めていたが、実際の印刷・配布物としてA4に合わない問題があったため、標準A4
@@ -3891,6 +3910,8 @@ async function generateIntegratedReport() {
       // そのため、主要ブロック(.rpt-hero/.rpt-section/表など)の実際の描画位置を
       // 事前に取得しておき、297mm境界がブロックの内部に来る場合はブロックの直前まで
       // 切り上げ、そのブロックを丸ごと次ページへ送る。
+      const followPage = pages[i].classList.contains('rpt-fit-follow');
+      if (followPage) rptWidenToMatch(pages[i], leadFrac);
       const canvas = await html2canvas(pages[i], { scale: HTML2CANVAS_SCALE, backgroundColor: '#ffffff', useCORS: true });
       const fitPage = pages[i].classList.contains('rpt-fit');
       const zones = rptSafeBreakZones(pages[i], HTML2CANVAS_SCALE);
@@ -3903,7 +3924,8 @@ async function generateIntegratedReport() {
         pg.width = canvas.width; pg.height = Math.round(idealSliceHeightPx);
         const pctx = pg.getContext('2d');
         pctx.fillStyle = '#ffffff'; pctx.fillRect(0, 0, pg.width, pg.height);
-        const k = Math.min(1, idealSliceHeightPx / canvas.height);
+        const k = Math.min(followPage ? leadFrac : 1, idealSliceHeightPx / canvas.height);
+        if (!followPage) leadFrac = k;
         pctx.drawImage(canvas, 0, 0, canvas.width, canvas.height, (pg.width - canvas.width * k) / 2, 0, canvas.width * k, canvas.height * k);
         if (!pdf) pdf = new jsPDF({ unit: 'mm', format: [A4_W_MM, A4_H_MM] }); else pdf.addPage([A4_W_MM, A4_H_MM]);
         pdf.addImage(pg.toDataURL('image/png'), 'PNG', 0, 0, A4_W_MM, A4_H_MM);
@@ -4180,7 +4202,7 @@ async function renderReportView(results, lang) {
       </div>
 
     </div>
-    <div class="rpt-page rpt-fit">
+    <div class="rpt-page rpt-fit rpt-fit-follow">
       ${rptHead()}
       <div class="rpt-section">
         ${secHead('freeze', r.data.freeze.ratio)}
