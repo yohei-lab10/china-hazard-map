@@ -2552,7 +2552,7 @@ function riskLegendHtml(colors, ratio, labels) {
 // 混同されないよう「past N years」を明記し、不確実性の90%区間もあわせて示す。
 function typhoonFreqHtml(freq) {
   if (!freq.observed) {
-    return `<div class="result-freq">Typhoon (34kt+): not observed within 200km in past ${freq.totalYears}yrs (insufficient data for a frequency estimate)</div>`;
+    return `<div class="result-freq">Typhoon (34kt+): no impact at this point in past ${freq.totalYears}yrs (insufficient data for a frequency estimate)</div>`;
   }
   return `<div class="result-freq">Typhoon frequency: ~${freq.returnPeriod.toFixed(1)}yr return period (annual prob. ${(freq.pAnnual * 100).toFixed(0)}%, 90% CI: ${freq.ciLow.toFixed(1)}–${freq.ciHigh.toFixed(1)}yr, based on ${freq.totalYears}yrs of data)</div>`;
 }
@@ -3343,19 +3343,19 @@ let reportLocAutoFilled = false; // Location 1が検索地点からの自動入�
 const HAZARD_DESCRIPTIONS_I18N = {
   en: {
     earthquake: 'USGS catalog, M5.0+, 1976 to present. Weighted by magnitude and distance within 100km; strongest effective influence shown.',
-    typhoon: 'IBTrACS best-track data. Storms are classified on the JMA scale below; strongest historical impact at this point shown.',
+    typhoon: 'IBTrACS best-track data. The strongest estimated wind affecting this point is shown with its JMA class.',
     water: 'Highest of three mechanisms is shown:',
     freeze: 'Source: NASA POWER daily climate data, Jul 2005 – Jun 2025 (20 winter seasons), combined with CMA cold-wave classes.',
   },
   ja: {
     earthquake: 'USGS地震カタログ(M5.0以上、1976年〜)。周辺100km以内の地震をマグニチュードと距離で重み付けし、最も影響の大きい値を表示。',
-    typhoon: 'IBTrACSのベストトラックデータ。下記のJMA階級で分類し、この地点での観測史上最大の影響を表示。',
+    typhoon: 'IBTrACSのベストトラックデータ。この地点に影響した推定風速の最大値を、JMA階級とともに表示。',
     water: '3つの機構のうち最も深刻な値を表示:',
     freeze: '出典:NASA POWER日次気候データ(2005年7月〜2025年6月、20シーズン)、中国気象局の寒潮階級を併用。',
   },
   zh: {
     earthquake: '基于USGS地震目录(M5.0以上,1976年至今)。对100公里范围内的地震按震级与距离加权,显示影响最大的数值。',
-    typhoon: '基于IBTrACS最佳路径数据。按下方JMA等级分类,显示该地点历史上影响最大的一次。',
+    typhoon: '基于IBTrACS最佳路径数据。显示影响本地点的最大推定风速及其JMA等级。',
     water: '显示三种机制中最严重的数值:',
     freeze: '数据来源:NASA POWER逐日气候数据(2005年7月至2025年6月,共20个冬季),并结合中国气象局寒潮等级。',
   },
@@ -3370,7 +3370,7 @@ const HAZARD_EXPLAIN_I18N = {
     sub: { water: 'River / lake · Heavy rain · Storm surge', freeze: 'Sub-zero spells · Cold waves', typhoon: 'Tropical cyclones · JMA scale', earthquake: 'Ground shaking · Seismic history' },
     water: { what: 'Exposure to flooding from rivers and lakes, ponding after heavy rain, and coastal storm surge. The three are assessed separately and the most severe one sets the score.', read: 'Rainfall figures show the 24-hour rain expected once in 10 to 100 years. Low-lying or bowl-shaped ground raises the chance of water collecting. Warming scenarios show sensitivity only.', limit: 'Based on regional-scale data. It does not replace a site survey or a review of drainage and flood defences.' },
     freeze: { what: 'Exposure to long sub-zero spells and sudden cold snaps that can burst pipes, damage outdoor equipment and interrupt operations.', read: 'The score reflects how long and how intense the worst freezing spells are, and how often severe cold waves occur. It also considers whether the region normally has winter heating: a mild-winter region can be hit harder because buildings and pipes are rarely built for deep cold.', limit: 'Regional climate data. Local insulation, heating and pipe protection are not reflected.' },
-    typhoon: { what: 'Exposure to tropical cyclones that have passed near the site, grouped by the JMA intensity scale.', read: 'The highlighted band is the strongest class of storm recorded near the site. The return period shows roughly how often a storm of that kind has passed.', limit: 'Based on historical tracks. Actual wind at the site also depends on terrain and building structure.' },
+    typhoon: { what: 'Exposure to tropical cyclones that have passed near the site, grouped by the JMA intensity scale.', read: 'The highlighted band is the class of this site’s typhoon score, which reflects both the strongest estimated wind and how often storms have affected the site. It can therefore be higher than the wind class shown in brackets. The return period counts all typhoon-strength (34kt+) impacts, whatever their class.', limit: 'Based on historical tracks. Actual wind at the site also depends on terrain and building structure.' },
     earthquake: { what: 'Exposure to ground shaking from earthquakes recorded around the site over several decades.', read: 'Nearby events are weighted by size and distance, so large, close earthquakes count most. The score is a relative indicator, not a seismic-intensity or loss estimate.', limit: 'Soil conditions, building codes and faults not yet in the catalogue are not reflected.' },
   },
   ja: {
@@ -3380,7 +3380,7 @@ const HAZARD_EXPLAIN_I18N = {
     sub: { water: '河川・湖・豪雨・高潮', freeze: '氷点下の持続・寒波', typhoon: '熱帯低気圧・JMA階級', earthquake: '地震動・観測履歴' },
     water: { what: '河川・湖の氾濫、豪雨後の内水(冠水)、沿岸の高潮による浸水の危険度。3つの機構を個別に評価し、最も深刻なものをスコアとします。', read: '降雨量は、10〜100年に一度想定される24時間雨量です。低地や窪地では水が溜まりやすくなります。気候シナリオは感度を示す参考値です。', limit: '広域データに基づく評価です。現地調査や排水・防水設備の確認の代わりにはなりません。' },
     freeze: { what: '長く続く氷点下や急な寒波により、配管の破裂、屋外設備の損傷、操業停止が起こる危険度。', read: '最悪クラスの凍結期間の長さと強さ、強い寒波の頻度を反映します。冬に暖房が通常使われる地域かどうかも考慮し、冬が温暖な地域は建物・配管が寒さに備えていないことが多いため、相対的に高くなる場合があります。', limit: '広域の気候データに基づきます。個別の断熱・暖房・配管保護の状況は反映されません。' },
-    typhoon: { what: '拠点の近くを通過した熱帯低気圧の強さを、JMA階級で分類した危険度。', read: '強調表示された帯が、近傍で観測された最大の階級です。再現期間は、その規模の台風がおおよそ何年に一度通過したかを示します。', limit: '過去の進路記録に基づきます。実際の風速は地形や建物構造にも左右されます。' },
+    typhoon: { what: '拠点の近くを通過した熱帯低気圧の強さを、JMA階級で分類した危険度。', read: '強調表示された帯は、この地点の台風スコアの区分です。推定風速の最大値と、台風の影響を受けた回数の両方を反映するため、かっこ内の風速の階級より上になることがあります。再現期間は、階級を問わず34kt以上の台風の影響すべてから算出します。', limit: '過去の進路記録に基づきます。実際の風速は地形や建物構造にも左右されます。' },
     earthquake: { what: '拠点周辺で過去数十年に観測された地震による揺れの危険度。', read: '周辺の地震を規模と距離で重み付けし、大きく近い地震ほど強く反映します。相対的な指標であり、震度や損害額の推定ではありません。', limit: '地盤条件、建築基準、カタログ未記載の断層は反映されません。' },
   },
   zh: {
@@ -3390,7 +3390,7 @@ const HAZARD_EXPLAIN_I18N = {
     sub: { water: '河湖·暴雨·风暴潮', freeze: '持续低温·寒潮', typhoon: '热带气旋·JMA等级', earthquake: '地震动·历史记录' },
     water: { what: '河流及湖泊泛滥、暴雨后内涝积水及沿海风暴潮造成淹没的风险。三种机制分别评估,取最严重者作为得分。', read: '降雨量为10至100年一遇的24小时雨量。低洼或碗状地形更易积水。气候情景仅用于反映敏感性。', limit: '基于区域尺度数据,不能替代现场勘查及排水、防洪设施的核查。' },
     freeze: { what: '长时间低于冰点及突发寒潮导致管道冻裂、室外设备受损和停产的风险。', read: '得分反映最严重冰冻时段的持续时间与强度,以及强寒潮的出现频率,并考虑该地区冬季是否通常供暖:冬季温和地区的建筑和管道往往未按严寒设防,风险可能相对更高。', limit: '基于区域气候数据,未反映个别场所的保温、供暖和管道防护情况。' },
-    typhoon: { what: '场地附近曾经过的热带气旋,按JMA强度等级分类后的风险。', read: '高亮色带为场地附近记录到的最强等级。重现期大致表示该规模台风多少年经过一次。', limit: '基于历史路径记录,实际风力还取决于地形与建筑结构。' },
+    typhoon: { what: '场地附近曾经过的热带气旋,按JMA强度等级分类后的风险。', read: '高亮色带表示本地点台风得分的级别,同时反映最大推定风速和受台风影响的次数,因此可能高于括号内的风速等级。重现期根据所有34kt以上的台风影响计算,不区分等级。', limit: '基于历史路径记录,实际风力还取决于地形与建筑结构。' },
     earthquake: { what: '场地周边数十年来记录到的地震所带来的地震动风险。', read: '按震级与距离对周边地震加权,近而强的地震影响最大。该得分为相对指标,并非烈度或损失估算。', limit: '未反映土壤条件、建筑规范及目录中尚未记录的断层。' },
   },
 };
@@ -3399,19 +3399,19 @@ const HAZARD_CLIMATE_I18N = {
   en: { title: 'Return period & climate change', cc: 'Climate change', rp: 'Return period', items: {
     water: ['A “50-year” rainfall is the amount with a 2% chance of being reached or exceeded in any single year. It is a probability, not a schedule: two such events can occur in consecutive years. Figures beyond the length of the record are extrapolations and carry more uncertainty.', 'A warmer atmosphere holds more moisture, so extreme rainfall tends to intensify as temperatures rise. The +1.5°C / +2°C values show how the score may respond; the headline score always uses current conditions. Sea-level rise, which would add to storm-surge risk, is not included.'],
     freeze: ['The 10-year level is the freezing intensity with a 10% chance of being reached in any single year.', 'Winters are warming on average, which may reduce typical frost, but severe cold waves still occur. Future warming is not applied to this score.'],
-    typhoon: ['The return period shows, on average, how many years pass between storms of the highlighted class near the site. It is an average over the record, not a forecast.', 'Research suggests the strongest typhoons may become more intense in a warmer climate, while the change in frequency is less certain. Future change is not applied to this score.'],
+    typhoon: ['The return period is the average interval between years in which the site is affected at least once by a typhoon-strength (34kt+) storm of any class. It is an average over the record, not a forecast.', 'Research suggests the strongest typhoons may become more intense in a warmer climate, while the change in frequency is less certain. Future change is not applied to this score.'],
     earthquake: ['Earthquakes are assessed from the recorded history only; the catalogue is far shorter than the interval between very large events, so rare large earthquakes may be under-represented.', 'Earthquakes are not driven by climate change, so no climate scenario applies.'],
   } },
   ja: { title: '再現期間と気候変動', cc: '気候変動', rp: '再現期間', items: {
     water: ['「50年確率」の雨量とは、ある1年にその量以上が発生する確率が2%という意味です。周期ではなく確率であり、連続した年に起こることもあります。観測期間を超える値は外挿のため、不確実性が大きくなります。', '気温が上がると大気中の水蒸気量が増え、極端な降雨は強まりやすくなります。+1.5℃/+2℃の値はスコアがどう変わり得るかの目安で、見出しスコアは常に現在の条件で算出しています。高潮リスクを高める海面上昇は含みません。'],
     freeze: ['10年確率とは、ある1年にその強さの凍結が起こる確率が10%という意味です。', '冬は平均的に温暖化していて通常の凍結は減り得ますが、強い寒波は今後も起こります。将来の温暖化はこのスコアに反映していません。'],
-    typhoon: ['再現期間は、近傍で強調表示された階級の台風が平均して何年に一度来るかを表します。観測期間の平均であり、予測ではありません。', '温暖化が進むと最強クラスの台風はより強まる可能性が指摘されていますが、発生頻度の変化は不確実です。将来変化はこのスコアに反映していません。'],
+    typhoon: ['再現期間は、階級を問わず34kt以上の台風の影響を年に1回以上受ける年が、平均して何年に一度あるかを表します。観測期間の平均であり、予測ではありません。', '温暖化が進むと最強クラスの台風はより強まる可能性が指摘されていますが、発生頻度の変化は不確実です。将来変化はこのスコアに反映していません。'],
     earthquake: ['地震は記録された履歴のみで評価しています。カタログの期間は巨大地震の発生間隔より短いため、まれな大地震は過小に表れる可能性があります。', '地震は気候変動とは無関係のため、気候シナリオは適用していません。'],
   } },
   zh: { title: '重现期与气候变化', cc: '气候变化', rp: '重现期', items: {
     water: ['“50年一遇”的降雨量,指任意一年中达到或超过该雨量的概率为2%。这是概率而非周期,连续两年发生也有可能。超出观测年限的数值属于外推,不确定性更大。', '气温升高使大气含水量增加,极端降雨往往随之增强。+1.5°C/+2°C的数值用于显示得分可能的变化,总体得分始终采用当前条件。会加剧风暴潮风险的海平面上升未计入。'],
     freeze: ['10年一遇水平,指任意一年中出现该强度冰冻的概率为10%。', '冬季总体趋于变暖,常规霜冻可能减少,但强寒潮仍会发生。未来变暖未计入该得分。'],
-    typhoon: ['重现期表示高亮等级的台风在场地附近平均多少年出现一次。这是观测期内的平均值,而非预测。', '研究表明,气候变暖下最强台风的强度可能增大,而频次变化尚不确定。未来变化未计入该得分。'],
+    typhoon: ['重现期表示一年内至少受到一次34kt以上台风(不区分等级)影响的年份平均多少年出现一次。这是观测期内的平均值,而非预测。', '研究表明,气候变暖下最强台风的强度可能增大,而频次变化尚不确定。未来变化未计入该得分。'],
     earthquake: ['地震仅依据历史记录评估。目录年限远短于特大地震的间隔,罕见大震可能被低估。', '地震与气候变化无关,因此不适用气候情景。'],
   } },
 };
@@ -3562,7 +3562,7 @@ const RPT_I18N = {
     noDataFreeze: 'No freeze hazard data nearby',
     freezeSouthNote: 'Mild-winter region: buildings and pipes are rarely built for deep cold, so the freeze score is adjusted upward.',
     freezeNorthNote: 'Cold-winter region with a long heating season: heating and frost-proofing are normally in place, so the score is adjusted downward. Losses can still occur.',
-    typhoonFreq: (yrs, total) => `Category 1+ passages occur on average once every ~${yrs} years, based on ${total} years of track data.`,
+    typhoonFreq: (yrs, total) => `Typhoon impact (34kt+) at this point: the return period for at least one impact in a year is ~${yrs} years, based on ${total} years of track data.`,
     waterMechLabels: { river: 'River / lake flooding', surface: 'Surface water', surge: 'Storm surge' },
     dominantMech: (name) => `Dominant mechanism: <b>${name}</b>.`,
     scCurrent: 'Current', scNote: 'Score under each climate scenario (reference only — headline score always uses Current rainfall).',
@@ -3598,7 +3598,7 @@ const RPT_I18N = {
     noDataFreeze: '周辺に凍結ハザードデータなし',
     freezeSouthNote: '冬が温暖な地域:建物・配管が寒冷地仕様でないことが多いため、凍結スコアを上方補正しています。',
     freezeNorthNote: '寒冷地で暖房期間が長い地域:暖房・凍結対策が通常備わっているため、スコアを下方補正しています。損害が生じ得ないわけではありません。',
-    typhoonFreq: (yrs, total) => `Category 1以上の通過:約${yrs}年に1回(${total}年分のデータ)。`,
+    typhoonFreq: (yrs, total) => `この地点への台風(34kt以上)の影響:年に1回以上起こる再現期間は約${yrs}年(${total}年分のデータ)。`,
     waterMechLabels: { river: '外水氾濫', surface: '内水氾濫', surge: '高潮' },
     dominantMech: (name) => `支配的機構:<b>${name}</b>。`,
     scCurrent: '現在', scNote: '気候シナリオ別のスコア(参考値 — 見出しスコアは常に現在の降雨を使用)。',
@@ -3634,7 +3634,7 @@ const RPT_I18N = {
     noDataFreeze: '附近无冻结灾害数据',
     freezeSouthNote: '冬季温和地区:建筑与管道通常未按严寒标准建造,故冻结得分上调。',
     freezeNorthNote: '严寒且供暖期长的地区:通常具备供暖与防冻措施,故得分下调,但仍可能发生损失。',
-    typhoonFreq: (yrs, total) => `Category 1级以上台风:平均约每${yrs}年一次(基于${total}年数据)。`,
+    typhoonFreq: (yrs, total) => `本地点受台风(34kt以上)影响:一年内至少发生一次的重现期约为${yrs}年(基于${total}年数据)。`,
     waterMechLabels: { river: '河湖洪水', surface: '内涝', surge: '风暴潮' },
     dominantMech: (name) => `主导机制:<b>${name}</b>。`,
     scCurrent: '当前', scNote: '各气候情景下的得分(仅供参考——总体得分始终采用当前降雨数据)。',
