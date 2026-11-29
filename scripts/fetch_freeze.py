@@ -280,7 +280,8 @@ def fit_gumbel(values):
     if n < 2:
         return None
     mean = sum(values) / n
-    variance = sum((v - mean) ** 2 for v in values) / n
+    # 【2026年11月修正】降雨と合わせて不偏分散(n-1で割る。ddof=1)にした。以前は n で割っていた。
+    variance = sum((v - mean) ** 2 for v in values) / (n - 1)
     std = variance ** 0.5
     if std <= 0:
         return None
@@ -344,6 +345,13 @@ def compute_indices(daily):
     current_start, current_len, current_fdd = None, 0, 0.0
     for d in dates_sorted:
         v = t2m_min.get(d)
+        # 【2026年11月修正】シーズンが変わる日(7月1日)で連続区間をいったん締める。
+        # 以前は氷点下が続く限り足し続け、区間全体を開始日のシーズンに計上していたため、
+        # 年中凍結する地点では複数年分が1シーズンに集まり(他のシーズンは0)、
+        # fdd_t_ref が過大になり、実測最大を基準にする上限も効かなかった。
+        if current_len > 0 and season_of(d) != season_of(current_start):
+            runs.append((current_start, current_len, current_fdd))
+            current_len, current_fdd = 0, 0.0
         if _valid(v) and v < 0:
             if current_len == 0:
                 current_start = d
