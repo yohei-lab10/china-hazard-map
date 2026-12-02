@@ -87264,6 +87264,24 @@
         "depth_km": 38.294,
         "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us6000ue97"
       }
+    },
+    {
+      "type": "Feature",
+      "id": "us6000uee1",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          76.535,
+          35.598
+        ]
+      },
+      "properties": {
+        "mag": 5.1,
+        "place": "78 km NNW of Thang, India",
+        "time": 1796006910339,
+        "depth_km": 37.861,
+        "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us6000uee1"
+      }
     }
   ]
 }
