@@ -87235,14 +87235,14 @@
       "geometry": {
         "type": "Point",
         "coordinates": [
-          101.7463,
-          22.2546
+          101.707,
+          22.2597
         ]
       },
       "properties": {
         "mag": 5.1,
-        "place": "73 km NNW of Phôngsali, Laos",
-        "time": 1795828662722,
+        "place": "75 km NNW of Phôngsali, Laos",
+        "time": 1795828662815,
         "depth_km": 10,
         "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us6000ue1b"
       }
