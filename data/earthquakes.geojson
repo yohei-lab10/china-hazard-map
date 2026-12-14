@@ -87271,16 +87271,34 @@
       "geometry": {
         "type": "Point",
         "coordinates": [
-          76.535,
-          35.598
+          76.5217,
+          35.5373
         ]
       },
       "properties": {
         "mag": 5.1,
-        "place": "78 km NNW of Thang, India",
-        "time": 1796006910339,
-        "depth_km": 37.861,
+        "place": "72 km NNW of Thang, India",
+        "time": 1796006910319,
+        "depth_km": 41.175,
         "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us6000uee1"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "us7000u61t",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          105.3684,
+          35.8443
+        ]
+      },
+      "properties": {
+        "mag": 5.4,
+        "place": "73 km ENE of Dingxi, China",
+        "time": 1797196400947,
+        "depth_km": 10,
+        "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us7000u61t"
       }
     }
   ]
