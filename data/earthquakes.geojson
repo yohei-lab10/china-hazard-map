@@ -87289,13 +87289,13 @@
       "geometry": {
         "type": "Point",
         "coordinates": [
-          105.3684,
-          35.8443
+          105.37,
+          35.844
         ]
       },
       "properties": {
         "mag": 5.4,
-        "place": "73 km ENE of Dingxi, China",
+        "place": "74 km ENE of Dingxi, China",
         "time": 1797196400947,
         "depth_km": 10,
         "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us7000u61t"
