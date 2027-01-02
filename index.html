@@ -936,6 +936,11 @@ const DATA_ATTRIBUTION = [
   ['Freeze hazard', 'NASA POWER — NASA Langley Research Center; cold wave tiers per CMA GB/T 20484-2017'],
 ];
 
+const RPT_SOURCE_NAMES = {
+  ja: { Earthquakes: '地震', Typhoons: '台風', Rainfall: '降雨', Elevation: '標高', Rivers: '河川', 'Flood records': '洪水記録', Lakes: '湖沼', 'Freeze hazard': '凍結' },
+  zh: { Earthquakes: '地震', Typhoons: '台风', Rainfall: '降雨', Elevation: '海拔', Rivers: '河流', 'Flood records': '洪水记录', Lakes: '湖泊', 'Freeze hazard': '冰冻' },
+};
+
 const METHODOLOGY = [
   { label: 'Water Hazard', color: COLORS.waterHazard,
     desc: 'Three flood mechanisms are evaluated separately and the most severe one is reported: river and lake flooding (distance to the river or lake shore, size of the river or lake, height above the water), surface water flooding (extreme rainfall intensity combined with how low-lying the site is relative to its surroundings), and coastal storm surge (elevation against a surge level that decays inland). Proximity to a river confluence increases the river flooding term modestly. Past flood records adjust the result upward by at most 20%. The point search reads 150m elevation tiles directly; the map-wide layer is an approximation that omits the local terrain terms. A simplified reference indicator, not a hydrodynamic flood simulation. Areas with no data are left blank on the map, not colored gray or treated as low risk.' },
@@ -1261,7 +1266,7 @@ let typhoonDataUnavailable = false;
 function typhoonNoDataLabel() {
   return !typhoonGeojsonCacheGlobal
     ? 'Typhoon data unavailable — not evaluated'
-    : 'No typhoon (34kt+) impact at this point';
+    : 'No typhoon winds of 34kt+ on record. Typhoon rain is covered under Water.';
 }
 // 地震も同様。カタログが無いときに「100km以内に地震なし」と表示してはいけない。
 function earthquakeNoDataLabel() {
@@ -2384,12 +2389,12 @@ function combineWaterHazard(fluvial, pluvial, surge, fluvialSource) {
 // 水害スコアに添える注記。評価できなかった機構がある場合、スコアは
 // 「残った機構だけで計算した値」であり、実際のハザードを過小評価しうる。
 // その事実を画面とレポートの両方に必ず出す。
-function waterCaveatText(missing, noElevation) {
+function waterCaveatText(missing, noElevation, lang) {
   const parts = [];
   const hasMissing = missing && missing.length > 0;
   // 「観測範囲外」と「取得失敗」を文言で断定し分けられない(rainfallIntensityScore は
   // どちらでも null を返す)ため、原因を決めつけず "no data" と書く。
-  if (hasMissing) parts.push(`${missing.join(', ')} (no data)`);
+  if (hasMissing) parts.push(lang === 'ja' ? missing.map(m => rptTerm(m, lang)).join('、') + '(データなし)' : lang === 'zh' ? missing.map(m => rptTerm(m, lang)).join('、') + '(无数据)' : `${missing.join(', ')} (no data)`);
   // 【2026年12月追加】河川・湖の片方だけが欠けると外水氾濫は残った側だけで計算される。
   // 数値は出るため missing には入らないので、ここで明示する(両方欠けた場合は missing 側に出る)。
   const noRivers = !riverSpatialIndex, noLakes = !lakeSpatialIndex;
@@ -2399,6 +2404,11 @@ function waterCaveatText(missing, noElevation) {
   if (!confluenceIndex) parts.push('river confluence adjustment (no data)');
   if (!floodGeojsonCacheGlobal) parts.push('past flood record adjustment (no data)');
   if (parts.length === 0) return '';
+  if (lang === 'ja' || lang === 'zh') {
+    const list = parts.map(x => rptTerm(x, lang)).join('、'), low = hasMissing || partialFluvial;
+    return lang === 'ja' ? `未評価: ${list}。${low ? '残りの項目だけのスコアのため、危険度を低く示している可能性があります。' : ''}`
+      : `未评估:${list}。${low ? '得分仅反映其余项目,可能低估风险。' : ''}`;
+  }
   const tail = (hasMissing || partialFluvial)
     ? ' The score reflects only the remaining mechanisms and may understate the hazard.'
     : '';
@@ -2479,6 +2489,8 @@ const HAZARD_ROW_META = {
 // 詳細(頻度・シナリオ等)の開閉状態。再検索で結果HTMLが差し替わっても保持する
 const openHazardExtras = new Set();
 let hzListOpen = false; // 個別ハザード一覧の開閉(既定は閉じる。4ハザードをカードに並べて表示)
+// 点数がないとき、「評価したが記録上の影響なし」と「データなし」を書き分ける
+function noScoreLabel(h) { return !h.none ? 'No data' : h.key === 'typhoonHazard' ? 'No 34kt+ wind' : 'None recorded'; }
 function pointResultHtml(lat, lon, hazards, ctx) {
   const seg = (n, color) => Array.from({ length: 5 }, (_, i) =>
     `<i style="background:${i < n ? color : 'rgba(255,255,255,0.12)'};"></i>`).join('');
@@ -2497,7 +2509,7 @@ function pointResultHtml(lat, lon, hazards, ctx) {
         </div>
         <div class="hz-text"><div class="hz-name">${meta.name}</div><div class="hz-sub">${h.sub}</div></div>
         <div class="hz-level">
-          <div class="hz-lvl" style="color:${color};">${has ? h.levelLabel : 'No data'}${has ? ` <span class="hz-num">${h.ratio.toFixed(2)}</span>` : ''}</div>
+          <div class="hz-lvl" style="color:${color};">${has ? h.levelLabel : noScoreLabel(h)}${has ? ` <span class="hz-num">${h.ratio.toFixed(2)}</span>` : ''}</div>
           <div class="hz-bar">${seg(has ? t + 1 : 0, color)}</div>
         </div>
       </div>
@@ -2518,7 +2530,7 @@ function pointResultHtml(lat, lon, hazards, ctx) {
     const hp = has ? Math.min(99, Math.max(1, h.ratio * 100)) : 0;
     cardBody = `
       <div class="pc-mid">
-        <div><div class="k">${meta.name}</div><div class="pc-lvl" style="color:${col};">${has ? h.levelLabel : 'No data'}</div></div>
+        <div><div class="k">${meta.name}</div><div class="pc-lvl" style="color:${col};">${has ? h.levelLabel : noScoreLabel(h)}</div></div>
         <div class="pc-score">${has ? h.ratio.toFixed(2) : '—'}</div>
       </div>
       <div class="pc-bar-wrap">
@@ -2535,7 +2547,7 @@ function pointResultHtml(lat, lon, hazards, ctx) {
       const col = has ? SCREEN_TIER_COLORS[t] : NO_DATA_COLOR;
       return `<div class="pcm"><span class="dot" style="background:${meta.color};"></span>
         <span class="pcm-name">${meta.name}</span>
-        <span class="pcm-lvl" style="color:${col};">${has ? h.levelLabel : 'No data'}${has ? ` <span class="hz-num">${h.ratio.toFixed(2)}</span>` : ''}</span>
+        <span class="pcm-lvl" style="color:${col};">${has ? h.levelLabel : noScoreLabel(h)}${has ? ` <span class="hz-num">${h.ratio.toFixed(2)}</span>` : ''}</span>
         <div class="hz-bar pcm-bar">${seg(has ? t + 1 : 0, col)}</div></div>`;
     }).join('')}</div>`;
   }
@@ -2682,7 +2694,7 @@ function earthquakeRiskInfo(lat, lon) {
   if (!best || best.intensity < 3) return null; // 有感の下限付近。これ未満は影響なしとして扱う
   const ratio = Math.min(1, Math.max(0, (best.intensity - 5) / 5));
   const tier = Math.min(4, Math.floor(ratio * 5 + 1e-9));
-  return { tier, ratio, intensity: best.intensity, color: EARTHQUAKE_TIER_COLORS[tier],
+  return { tier, ratio, intensity: best.intensity, mag: best.mag, dist: best.dist, color: EARTHQUAKE_TIER_COLORS[tier],
     valueLabel: `M${best.mag.toFixed(1)}, ${Math.round(best.dist)}km, CSIS ~${best.intensity.toFixed(1)}` };
 }
 function earthquakeTileColor(lat, lon) {
@@ -2739,7 +2751,7 @@ function typhoonRiskInfo(lat, lon) {
   const n = TYPHOON_CATEGORY_BOUNDS_KT.length;
   const tier = Math.min(n - 1, Math.floor(adjustedRatio * n));
   const freqSuffix = freq.totalEvents > 1 ? ` (×${freq.totalEvents} in ${freq.totalYears}yrs)` : '';
-  return { tier, ratio: adjustedRatio, color: TYPHOON_TIER_COLORS[tier], valueLabel: `${TYPHOON_TIER_LABELS[tr.tier]}, ~${Math.round(estWind)}kt at this point${freqSuffix}` };
+  return { tier, ratio: adjustedRatio, windTier: tr.tier, estWind, totalEvents: freq.totalEvents, totalYears: freq.totalYears, color: TYPHOON_TIER_COLORS[tier], valueLabel: `${TYPHOON_TIER_LABELS[tr.tier]}, ~${Math.round(estWind)}kt at this point${freqSuffix}` };
 }
 function typhoonTileColor(lat, lon) {
   const info = typhoonRiskInfo(lat, lon);
@@ -3174,6 +3186,7 @@ async function queryPoint(lat, lon) {
         ratio: info ? info.ratio : null,
         levelLabel: info ? TYPHOON_TIER_LABELS[info.tier] : '',
         sub: info ? info.valueLabel : typhoonNoDataLabel(),
+        none: !info && !!typhoonGeojsonCacheGlobal,
         extraHtml: freq ? typhoonFreqHtml(freq) : '',
       });
     }
@@ -3182,7 +3195,7 @@ async function queryPoint(lat, lon) {
       const info = earthquakeRiskInfo(lat, lon);
       hazards.push(info
         ? { key: 'earthquake', ratio: info.ratio, levelLabel: tierLabels[info.tier], sub: info.valueLabel }
-        : { key: 'earthquake', ratio: null, levelLabel: '', sub: earthquakeNoDataLabel() });
+        : { key: 'earthquake', ratio: null, levelLabel: '', sub: earthquakeNoDataLabel(), none: !!earthquakeGeojsonCache });
     }
 
     resultEl.innerHTML = pointResultHtml(lat, lon, hazards, { centerElev, depLabel, sel: [...overlaySel] });
@@ -3432,7 +3445,7 @@ const HAZARD_DESCRIPTIONS_I18N = {
   },
   zh: {
     earthquake: '基于USGS地震目录(M5.0以上,1900年至今)。采用GB 18306-2015的衰减关系推定各次地震在本地点的烈度(CSIS),显示最大值。',
-    typhoon: '基于IBTrACS最佳路径数据。按风速随距中心距离衰减的分布推定本地点风速,显示最大值及其JMA等级。',
+    typhoon: '基于IBTrACS最佳路径数据。按风速随距中心距离衰减的分布推定本地点风速,显示最大值及其级别。',
     water: '显示三种机制中最严重的数值:',
     freeze: '数据来源:NASA POWER逐日气候数据(2005年7月至2025年6月,共20个冬季),并结合中国气象局寒潮等级。',
   },
@@ -3444,31 +3457,31 @@ const HAZARD_EXPLAIN_I18N = {
     score: 'SCORE', latitude: 'Latitude', longitude: 'Longitude', labels: { what: 'What it is', read: 'How to read', limit: 'Note' },
     scaleLow: 'Low', scaleHigh: 'Extreme',
     scaleNote: 'Scores run from 0 (lowest) to 1 (highest) in five bands. Each hazard is scored on its own scale; scores of different hazards are not combined or directly comparable.',
-    sub: { water: 'River / lake · Heavy rain · Storm surge', freeze: 'Sub-zero spells · Cold waves', typhoon: 'Tropical cyclones · JMA scale', earthquake: 'Ground shaking · Seismic history' },
-    water: { what: 'Exposure to flooding from rivers and lakes, ponding after heavy rain, and coastal storm surge. The three are assessed separately and the most severe one sets the score.', read: 'Rainfall figures show the 24-hour rain expected once in 10 to 100 years. Low-lying or bowl-shaped ground raises the chance of water collecting. Warming scenarios show sensitivity only.', limit: 'Based on regional-scale data. It does not replace a site survey or a review of drainage and flood defences.' },
+    sub: { water: 'River / lake · Heavy rain · Storm surge', freeze: 'Sub-zero spells · Cold waves', typhoon: 'Tropical cyclones · Wind', earthquake: 'Ground shaking · Seismic history' },
+    water: { what: 'Exposure to flooding from rivers and lakes, ponding after heavy rain, and coastal storm surge. The three are assessed separately and the most severe one sets the score.', read: 'Rainfall figures show the 24-hour rain expected once in 10 to 100 years. Low-lying or bowl-shaped ground raises the chance of water collecting. Warming scenarios show sensitivity only.', limit: 'Levees, drainage systems, pumps and surge running up river mouths are not included, so the actual risk can be lower or higher. Based on regional-scale data; it does not replace a site survey.' },
     freeze: { what: 'Exposure to long sub-zero spells and sudden cold snaps that can burst pipes, damage outdoor equipment and interrupt operations.', read: 'The score reflects how long and how intense the worst freezing spells are, and how often severe cold waves occur. It also considers whether the region normally has winter heating: a mild-winter region can be hit harder because buildings and pipes are rarely built for deep cold.', limit: 'Regional climate data. Local insulation, heating and pipe protection are not reflected.' },
-    typhoon: { what: 'Exposure to tropical cyclones that have passed near the site, grouped by the JMA intensity scale.', read: 'The highlighted band is the class of this site’s typhoon score, which reflects both the strongest estimated wind and how often storms have affected the site. It can therefore be higher than the wind class shown in brackets. The return period counts all typhoon-strength (34kt+) impacts, whatever their class.', limit: 'Based on historical tracks and an average wind profile. Gusts, the stronger right-hand side of the storm, terrain and building structure are not reflected.' },
+    typhoon: { what: 'Exposure to tropical cyclones that have passed near the site, grouped by the JMA intensity scale.', read: 'The highlighted band is the class of this site’s typhoon score, which reflects both the strongest estimated wind and how often storms have affected the site. It can therefore be higher than the wind class shown in brackets. The return period counts all typhoon-strength (34kt+) impacts, whatever their class.', limit: 'Wind only: heavy rain from typhoons, including weakened ones, is covered under Water. Based on historical tracks and an average wind profile. Gusts, the stronger right-hand side of the storm, terrain and building structure are not reflected.' },
     earthquake: { what: 'Exposure to ground shaking from earthquakes recorded around the site since 1900.', read: 'The number after CSIS is the estimated intensity at the site: 6 is the onset of slight damage, and each color step is one degree. Large earthquakes count even when they are far away.', limit: 'Based on records since 1900 only (many smaller events before the 1970s are missing), so the level can be well below the seismic design level in GB 18306; check that standard as well. Long fault ruptures, soil conditions and building codes are not reflected, so shaking close to a major fault can be underestimated.' },
   },
   ja: {
     score: 'スコア', latitude: '緯度', longitude: '経度', labels: { what: '概要', read: '見方', limit: '留意点' },
     scaleLow: '低', scaleHigh: '極めて高',
     scaleNote: 'スコアは0(最小)〜1(最大)を5段階で表します。ハザードごとに別の尺度で評価しており、ハザード間でスコアを合算・単純比較することはできません。',
-    sub: { water: '河川・湖・豪雨・高潮', freeze: '氷点下の持続・寒波', typhoon: '熱帯低気圧・JMA階級', earthquake: '地震動・観測履歴' },
-    water: { what: '河川・湖の氾濫、豪雨後の内水(冠水)、沿岸の高潮による浸水の危険度。3つの機構を個別に評価し、最も深刻なものをスコアとします。', read: '降雨量は、10〜100年に一度想定される24時間雨量です。低地や窪地では水が溜まりやすくなります。気候シナリオは感度を示す参考値です。', limit: '広域データに基づく評価です。現地調査や排水・防水設備の確認の代わりにはなりません。' },
+    sub: { water: '河川・湖・豪雨・高潮', freeze: '氷点下の持続・寒波', typhoon: '熱帯低気圧・強風', earthquake: '地震動・観測履歴' },
+    water: { what: '河川・湖の氾濫、豪雨後の内水(冠水)、沿岸の高潮による浸水の危険度。3つの機構を個別に評価し、最も深刻なものをスコアとします。', read: '降雨量は、10〜100年に一度想定される24時間雨量です。低地や窪地では水が溜まりやすくなります。気候シナリオは感度を示す参考値です。', limit: '堤防、排水設備、ポンプ、河口をさかのぼる高潮は計算に含みません。実際の危険度は、これより低いことも高いこともあります。広域データに基づく評価で、現地調査の代わりにはなりません。' },
     freeze: { what: '長く続く氷点下や急な寒波により、配管の破裂、屋外設備の損傷、操業停止が起こる危険度。', read: '最悪クラスの凍結期間の長さと強さ、強い寒波の頻度を反映します。冬に暖房が通常使われる地域かどうかも考慮し、冬が温暖な地域は建物・配管が寒さに備えていないことが多いため、相対的に高くなる場合があります。', limit: '広域の気候データに基づきます。個別の断熱・暖房・配管保護の状況は反映されません。' },
-    typhoon: { what: '拠点の近くを通過した熱帯低気圧の強さを、JMA階級で分類した危険度。', read: '強調表示された帯は、この地点の台風スコアの区分です。推定風速の最大値と、台風の影響を受けた回数の両方を反映するため、かっこ内の風速の階級より上になることがあります。再現期間は、階級を問わず34kt以上の台風の影響すべてから算出します。', limit: '過去の進路記録と平均的な風速分布に基づきます。突風、進行方向右側の強い風、地形、建物構造は反映していません。' },
-    earthquake: { what: '拠点周辺で1900年以降に観測された地震による揺れの危険度。', read: 'CSISの後の数字は、この地点の推定烈度です。6度は軽い被害が出始める強さで、色の1段階が烈度1度に当たります。大きな地震は遠くても反映します。', limit: '1900年以降の記録だけに基づき、1970年代より前は小さい地震の多くが欠けています。国の基準GB 18306の設計用の区分よりかなり低く出る都市があるため、あわせて同基準を確認してください。長い断層の破壊、地盤、建築基準も反映しないため、大きな断層の近くでは過小になることがあります。' },
+    typhoon: { what: '拠点の近くを通過した熱帯低気圧の強さを、JMA階級で分類した危険度。', read: '強調表示された帯は、この地点の台風スコアの区分です。推定風速の最大値と、台風の影響を受けた回数の両方を反映するため、かっこ内の風速の階級より上になることがあります。再現期間は、階級を問わず34kt以上の台風の影響すべてから算出します。', limit: '風だけの評価です。台風による大雨は水害で評価しており、弱まった台風でも大雨になることがあります。過去の進路記録と平均的な風速分布に基づきます。突風、進行方向右側の強い風、地形、建物構造は反映していません。' },
+    earthquake: { what: '拠点周辺で1900年以降に観測された地震による揺れの危険度。', read: '推定烈度は、この地点の揺れの強さの推定値です(中国の烈度で、日本の震度とは異なります)。6度は軽い被害が出始める強さで、色の1段階が烈度1度に当たります。大きな地震は遠くても反映します。', limit: '1900年以降の記録だけに基づき、1970年代より前は小さい地震の多くが欠けています。国の基準GB 18306の設計用の区分よりかなり低く出る都市があるため、あわせて同基準を確認してください。長い断層の破壊、地盤、建築基準も反映しないため、大きな断層の近くでは過小になることがあります。' },
   },
   zh: {
     score: '得分', latitude: '纬度', longitude: '经度', labels: { what: '概述', read: '解读', limit: '说明' },
     scaleLow: '低', scaleHigh: '极高',
     scaleNote: '得分范围为0(最低)至1(最高),分为五档。各灾害使用各自的尺度评估,不同灾害的得分不合并,也不宜直接比较。',
-    sub: { water: '河湖·暴雨·风暴潮', freeze: '持续低温·寒潮', typhoon: '热带气旋·JMA等级', earthquake: '地震动·历史记录' },
-    water: { what: '河流及湖泊泛滥、暴雨后内涝积水及沿海风暴潮造成淹没的风险。三种机制分别评估,取最严重者作为得分。', read: '降雨量为10至100年一遇的24小时雨量。低洼或碗状地形更易积水。气候情景仅用于反映敏感性。', limit: '基于区域尺度数据,不能替代现场勘查及排水、防洪设施的核查。' },
+    sub: { water: '河湖·暴雨·风暴潮', freeze: '持续低温·寒潮', typhoon: '热带气旋·大风', earthquake: '地震动·历史记录' },
+    water: { what: '河流及湖泊泛滥、暴雨后内涝积水及沿海风暴潮造成淹没的风险。三种机制分别评估,取最严重者作为得分。', read: '降雨量为10至100年一遇的24小时雨量。低洼或碗状地形更易积水。气候情景仅用于反映敏感性。', limit: '未计入堤防、排水设施、水泵以及沿河口上溯的风暴潮,实际风险可能更低,也可能更高。基于区域尺度数据,不能替代现场勘查。' },
     freeze: { what: '长时间低于冰点及突发寒潮导致管道冻裂、室外设备受损和停产的风险。', read: '得分反映最严重冰冻时段的持续时间与强度,以及强寒潮的出现频率,并考虑该地区冬季是否通常供暖:冬季温和地区的建筑和管道往往未按严寒设防,风险可能相对更高。', limit: '基于区域气候数据,未反映个别场所的保温、供暖和管道防护情况。' },
-    typhoon: { what: '场地附近曾经过的热带气旋,按JMA强度等级分类后的风险。', read: '高亮色带表示本地点台风得分的级别,同时反映最大推定风速和受台风影响的次数,因此可能高于括号内的风速等级。重现期根据所有34kt以上的台风影响计算,不区分等级。', limit: '基于历史路径记录和平均风速分布。未反映阵风、移动方向右侧的较强风力、地形与建筑结构。' },
-    earthquake: { what: '场地周边1900年以来记录到的地震所带来的地震动风险。', read: 'CSIS后的数字为本地点的推定烈度。6度为开始出现轻微破坏的强度,每一级颜色对应1度。大地震即使距离较远也会计入。', limit: '仅依据1900年以来的记录,且1970年代以前的较小地震多有缺失。部分城市的结果可能明显低于GB 18306规定的设防水平,请一并核对该标准。未反映长断层破裂、场地土条件及建筑规范,因此大断层附近可能被低估。' },
+    typhoon: { what: '场地附近曾经过的热带气旋,按强度等级分类后的风险。', read: '高亮色带表示本地点台风得分的级别,同时反映最大推定风速和受台风影响的次数,因此可能高于括号内的风速等级。重现期根据所有34kt以上的热带气旋影响计算,不区分等级。', limit: '仅评估风力。台风带来的暴雨在水灾中评估,减弱后的台风也可能造成暴雨。基于历史路径记录和平均风速分布,未反映阵风、移动方向右侧的较强风力、地形与建筑结构。级别名称参照GB/T 19201-2006近似对应,风速分界采用日本气象厅标准(10分钟平均)。' },
+    earthquake: { what: '场地周边1900年以来记录到的地震所带来的地震动风险。', read: '推定烈度为本地点地震动强度的估计值(中国地震烈度)。6度为开始出现轻微破坏的强度,每一级颜色对应1度。大地震即使距离较远也会计入。', limit: '仅依据1900年以来的记录,且1970年代以前的较小地震多有缺失。部分城市的结果可能明显低于GB 18306规定的设防水平,请一并核对该标准。未反映长断层破裂、场地土条件及建筑规范,因此大断层附近可能被低估。' },
   },
 };
 
@@ -3488,7 +3501,7 @@ const HAZARD_CLIMATE_I18N = {
   zh: { title: '重现期与气候变化', cc: '气候变化', rp: '重现期', items: {
     water: ['“50年一遇”的降雨量,指任意一年中达到或超过该雨量的概率为2%。这是概率而非周期,连续两年发生也有可能。超出观测年限的数值属于外推,不确定性更大。', '气温升高使大气含水量增加,极端降雨往往随之增强。+1.5°C/+2°C的数值用于显示得分可能的变化,总体得分始终采用当前条件。会加剧风暴潮风险的海平面上升未计入。'],
     freeze: ['10年一遇水平,指任意一年中出现该强度冰冻的概率为10%。', '冬季总体趋于变暖,常规霜冻可能减少,但强寒潮仍会发生。未来变暖未计入该得分。'],
-    typhoon: ['重现期表示一年内至少受到一次34kt以上台风(不区分等级)影响的年份平均多少年出现一次。这是观测期内的平均值,而非预测。', '研究表明,气候变暖下最强台风的强度可能增大,而频次变化尚不确定。未来变化未计入该得分。'],
+    typhoon: ['重现期表示一年内至少受到一次34kt以上热带气旋(不区分等级)影响的年份平均多少年出现一次。这是观测期内的平均值,而非预测。', '研究表明,气候变暖下最强台风的强度可能增大,而频次变化尚不确定。未来变化未计入该得分。'],
     earthquake: ['地震仅依据历史记录评估。目录年限远短于特大地震的间隔,罕见大震可能被低估。', '地震与气候变化无关,因此不适用气候情景。'],
   } },
 };
@@ -3605,27 +3618,24 @@ const TIER_LABELS_RPT = ['Low', 'Moderate', 'High', 'Severe', 'Extreme'];
 // レポート以外からも参照される共有定数のため変更せず、レポート用の別名を用意する。
 const TIER_LABELS_RPT_I18N = {
   en: ['Low', 'Moderate', 'High', 'Severe', 'Extreme'],
-  ja: ['低', '中程度', '高', '深刻', '極めて深刻'],
-  zh: ['低', '中等', '高', '严重', '极高'],
+  ja: ['低', '中程度', '高', '非常に高', '極めて高'],
+  zh: ['低', '中等', '高', '很高', '极高'],
 };
 const TYPHOON_TIER_LABELS_RPT_I18N = {
   en: ['Typhoon', 'Strong Typhoon', 'Very Strong Typhoon', 'Violent Typhoon'],
   ja: ['台風', '強い台風', '非常に強い台風', '猛烈な台風'],
-  zh: ['台风', '强台风', '强烈台风', '猛烈台风'],
+  // 中国の国家標準 GB/T 19201-2006 の階級名に合わせた近似。34〜63kt=热带风暴・强热带风暴、64kt〜=台风、85kt〜=强台风、105kt〜=超强台风。
+  // 風速の境目は日本の階級(10分平均)のままで、国家標準(台风32.7、强台风41.5、超强台风51.0m/s)とは少し違う。
+  zh: ['热带风暴级', '台风级', '强台风级', '超强台风级'],
 };
 const TYPHOON_TIER_KT = ['34kt+', '64kt+', '85kt+', '105kt+'];
 
 // レポート画面のUI文言・注記類。地図本体のUIとは独立させ、ここだけを見れば
 // レポートに出てくる固定文言の全言語版が揃うようにする。
-// 注: 台風のバッジ詳細(valueLabel、例:「Strong Typhoon, ~65kt at this point」)と
-// 水害の窪み係数コメント(depLabel.text)は、地図ポップアップと共有している既存関数
-// (typhoonRiskInfo / depressionFactorLabel)がそのまま英語で生成するため、
-// ja/zhレポートでもこの部分だけは英語のまま残る。多言語化するには、それらの
-// 共有関数自体を言語対応させる必要があり、地図UI側への影響を見極めた上で
-// 別途判断すべき変更のため、今回は対象外としている。
+// 画面と共有する英語の判定結果は、下の RPT_TERMS_I18N と rpt〜Value() でレポートの言語に置き換える。
 const RPT_I18N = {
   en: {
-    title: 'Catnet Hazard Map (China) Report', country: 'China',
+    title: 'Catnet Hazard Map (China) Report', country: 'China', axis: { yr: y => `${y}yr`, rp: 'return period', elev: 'elevation (m)', site: 'Site', ew: 'E–W (m)', ns: 'N–S (m)' }, unavailable: 'unavailable',
     hazardScores: 'Hazard scores (each hazard is evaluated separately)',
     perilNames: { earthquake: 'Earthquake', typhoon: 'Typhoon', water: 'Water', freeze: 'Freeze' },
     sectionTitles: { earthquake: 'Earthquake', typhoon: 'Typhoon', water: 'Water hazard', freeze: 'Freeze hazard' },
@@ -3635,6 +3645,7 @@ const RPT_I18N = {
       water: `${tier} water hazard (${value})`,
       freeze: `${tier} freeze hazard (${value})`,
     }[kind]),
+    noDataTy: 'No typhoon winds of 34kt+ on record at this location', tyUnavailable: 'Typhoon data unavailable — not evaluated',
     noDataEq: 'No recorded M5.0+ earthquake is estimated to have caused felt shaking here',
     eqUnavailable: 'Earthquake catalog unavailable — not evaluated',
     eqWarning: 'Warning: the earthquake catalog could not be loaded, so earthquake hazard was not evaluated. This does not mean the hazard is low.',
@@ -3649,7 +3660,6 @@ const RPT_I18N = {
     rainfallBody: (yrs) => `Average annual maximum 24h rainfall; return periods are estimated statistically from the annual maxima.${yrs && yrs < 50 ? ` The 50- and 100-year figures extrapolate beyond the ${yrs}-year record.` : ''}`,
     observedLbl: (yrs) => `Observed (${yrs || '—'}yr avg)`, yearLbl: (T) => `${T}-year`,
     cmaNote: 'For reference: CMA classifies 50mm+ as rainstorm, 100mm+ as heavy rainstorm, 250mm+ as extreme rainstorm.',
-    currentNote: (pct) => `Score always uses the Current 50-year value; +1.5°C/+2°C shown for reference only.`,
     terrainTitle: 'Terrain around the site (approx. 1.05km)',
     terrainNoData: 'Elevation data is not available for this site, so the terrain chart is omitted.',
     terrainBody: 'Terrain sampled from 150m elevation tiles around the site. Vertical scale exaggerated for visibility.',
@@ -3664,7 +3674,7 @@ const RPT_I18N = {
     copyright: (y) => `© ${y} YM @MSIG. All rights reserved.`,
   },
   ja: {
-    title: 'Catnet Hazard Map (China) Report', country: '中国',
+    title: 'Catnet Hazard Map(中国)レポート', country: '中国', axis: { yr: y => `${y}年`, rp: '再現期間', elev: '標高(m)', site: '評価地点', ew: '東西(m)', ns: '南北(m)' }, unavailable: '取得できず',
     hazardScores: 'ハザード別スコア(ハザードごとに個別評価)',
     perilNames: { earthquake: '地震', typhoon: '台風', water: '水害', freeze: '凍結' },
     sectionTitles: { earthquake: '地震', typhoon: '台風', water: '水害', freeze: '凍結ハザード' },
@@ -3674,6 +3684,7 @@ const RPT_I18N = {
       water: `水害ハザード:${tier}(${value})`,
       freeze: `凍結ハザード:${tier}(${value})`,
     }[kind]),
+    noDataTy: '台風による34kt以上の強風の記録なし', tyUnavailable: '台風データを取得できないため未評価',
     noDataEq: '記録上、この地点で有感と推定されるM5.0以上の地震なし',
     eqUnavailable: '地震カタログを取得できないため未評価',
     eqWarning: '警告:地震カタログを取得できなかったため、地震ハザードは評価していません。危険度が低いという意味ではありません。',
@@ -3682,66 +3693,116 @@ const RPT_I18N = {
     freezeNorthNote: '寒冷地で暖房期間が長い地域:暖房・凍結対策が通常備わっているため、スコアを下方補正しています。損害が生じ得ないわけではありません。',
     typhoonFreq: (yrs, total) => `この地点への台風(34kt以上)の影響:年に1回以上起こる再現期間は約${yrs}年(${total}年分のデータ)。`,
     waterMechLabels: { river: '外水氾濫', surface: '内水氾濫', surge: '高潮' },
-    dominantMech: (name) => `支配的機構:<b>${name}</b>。`,
+    dominantMech: (name) => `主な原因:<b>${name}</b>。`,
     scCurrent: '現在', scNote: '気候シナリオ別のスコア(参考値 — 見出しスコアは常に現在の降雨を使用)。',
     rainfallTitle: '降雨強度',
     rainfallBody: (yrs) => `年間最大24時間降水量の平均値。年最大値から統計的に再現期間を推定。${yrs && yrs < 50 ? `50年・100年の値は${yrs}年の記録を超える外挿。` : ''}`,
     observedLbl: (yrs) => `観測値(${yrs || '—'}年平均)`, yearLbl: (T) => `${T}年確率`,
     cmaNote: '参考:中国気象局は50mm以上を暴雨、100mm以上を大暴雨、250mm以上を特大暴雨と分類。',
-    currentNote: (pct) => `スコアは常に現在の50年確率値を使用。+1.5℃/+2℃は参考値。`,
     terrainTitle: '敷地周辺の地形(約1.05km)',
     terrainNoData: 'この地点の標高データがないため、地形図は省略しています。',
     terrainBody: '敷地周辺の地形を150m標高タイルからサンプリング。見やすさのため鉛直方向を誇張。',
-    elevation: '標高', terrainNoteSuffix: '周辺(半径約450m)の高所と比較 — 上記スコアに反映済み。',
+    elevation: '標高', terrainNoteSuffix: '(約1.05km四方で比較。上のスコアに反映済み)',
     portfolioTitle: 'ポートフォリオ概要', portfolioSub: (n) => `${n}拠点、ハザードごとのスコア。詳細ページは入力順で続く。`,
     colLocation: '拠点', colCoords: '座標',
     dataUsedTitle: (d) => `本評価に使用したデータ(生成日:${d})。`,
     provenance: { earthquakes: '地震', typhoons: '台風', rainfall: '降雨', elevation: '標高', freeze: '凍結ハザード' },
     multiYearMean: '年の多年平均', gumbelNote: 'CHIRPS年最大値、統計的な再現期間推定', resampledNote: 'JAXA AW3D30、150mにリサンプリング',
     disclaimerTitle: '免責事項。',
-    disclaimerBody: '本レポートは公開の過去実績・気候データに基づくスクリーニングレベルの指標です。将来の災害発生の保証、予想損害額の見積もり、または引受・保険料算定・補償内容決定の唯一の根拠となるものではありません。スコアは中国本土内での相対値です。観測期間を超える降雨の値は統計的な外挿です。標高・地形データは水害ハザードのスコア算出に使用しています。広域データに基づく簡易評価であり、現地調査の代わりにはなりません。',
+    disclaimerBody: '本レポートは公開の過去実績・気候データに基づく簡易的な選別に使う指標です。将来の災害発生の保証、予想損害額の見積もり、または引受・保険料算定・補償内容決定の唯一の根拠となるものではありません。スコアは中国本土内での相対値です。観測期間を超える降雨の値は統計的な外挿です。標高・地形データは水害ハザードのスコア算出に使用しています。広域データに基づく簡易評価であり、現地調査の代わりにはなりません。',
     copyright: (y) => `© ${y} YM @MSIG. All rights reserved.`,
   },
   zh: {
-    title: 'Catnet Hazard Map (China) Report', country: '中国',
+    title: 'Catnet Hazard Map(中国)报告', country: '中国', axis: { yr: y => `${y}年`, rp: '重现期', elev: '海拔(m)', site: '评估地点', ew: '东西(m)', ns: '南北(m)' }, unavailable: '无法获取',
     hazardScores: '分灾害得分(各灾害单独评估)',
-    perilNames: { earthquake: '地震', typhoon: '台风', water: '水灾', freeze: '冻结' },
-    sectionTitles: { earthquake: '地震', typhoon: '台风', water: '水灾', freeze: '冻结灾害' },
+    perilNames: { earthquake: '地震', typhoon: '台风', water: '水灾', freeze: '冰冻' },
+    sectionTitles: { earthquake: '地震', typhoon: '台风', water: '水灾', freeze: '冰冻灾害' },
     hazardLabel: (kind, tier, value) => ({
-      earthquake: `地震灾害等级:${tier}(${value})`,
-      typhoon: `台风灾害等级:${tier}(${value})`,
-      water: `水灾灾害等级:${tier}(${value})`,
-      freeze: `冻结灾害等级:${tier}(${value})`,
+      earthquake: `地震风险:${tier}(${value})`,
+      typhoon: `台风风险:${tier}(${value})`,
+      water: `水灾风险:${tier}(${value})`,
+      freeze: `冰冻灾害风险:${tier}(${value})`,
     }[kind]),
+    noDataTy: '无34kt以上台风大风记录', tyUnavailable: '无法获取台风数据,未评估',
     noDataEq: '根据目录推定,无M5.0以上地震在本地点造成有感震动',
     eqUnavailable: '无法获取地震目录,未评估',
     eqWarning: '警告:无法获取地震目录,因此未评估地震风险。这并不表示风险较低。',
-    noDataFreeze: '附近无冻结灾害数据',
-    freezeSouthNote: '冬季温和地区:建筑与管道通常未按严寒标准建造,故冻结得分上调。',
+    noDataFreeze: '附近无冰冻灾害数据',
+    freezeSouthNote: '冬季温和地区:建筑与管道通常未按严寒标准建造,故冰冻得分上调。',
     freezeNorthNote: '严寒且供暖期长的地区:通常具备供暖与防冻措施,故得分下调,但仍可能发生损失。',
-    typhoonFreq: (yrs, total) => `本地点受台风(34kt以上)影响:一年内至少发生一次的重现期约为${yrs}年(基于${total}年数据)。`,
+    typhoonFreq: (yrs, total) => `本地点受热带气旋(34kt以上)影响:一年内至少发生一次的重现期约为${yrs}年(基于${total}年数据)。`,
     waterMechLabels: { river: '河湖洪水', surface: '内涝', surge: '风暴潮' },
-    dominantMech: (name) => `主导机制:<b>${name}</b>。`,
+    dominantMech: (name) => `主要致灾因素:<b>${name}</b>。`,
     scCurrent: '当前', scNote: '各气候情景下的得分(仅供参考——总体得分始终采用当前降雨数据)。',
     rainfallTitle: '降雨强度',
     rainfallBody: (yrs) => `年最大24小时降水量的平均值;重现期由年最大值经统计方法推算。${yrs && yrs < 50 ? `50年和100年数值超出${yrs}年观测记录进行外推。` : ''}`,
     observedLbl: (yrs) => `观测值(${yrs || '—'}年平均)`, yearLbl: (T) => `${T}年一遇`,
     cmaNote: '参考:中国气象局将50毫米以上定义为暴雨,100毫米以上为大暴雨,250毫米以上为特大暴雨。',
-    currentNote: (pct) => `得分始终采用当前的50年一遇数值;+1.5°C/+2°C仅供参考。`,
     terrainTitle: '场地周边地形(约1.05公里)',
-    terrainNoData: '该地点无标高数据,因此省略地形图。',
-    terrainBody: '从150米标高瓦片采样场地周边地形。为便于观察,垂直方向已做夸张处理。',
-    elevation: '标高', terrainNoteSuffix: '相较于周边(半径约450米)高地——已计入上方得分。',
-    portfolioTitle: '投资组合概要', portfolioSub: (n) => `共${n}个地点,按灾害分别评分。详细页面按录入顺序排列。`,
+    terrainNoData: '该地点无海拔数据,因此省略地形图。',
+    terrainBody: '从150米海拔数据采样场地周边地形。为便于观察,垂直方向已做夸张处理。',
+    elevation: '海拔', terrainNoteSuffix: '(与周边约1.05公里见方比较,已计入上方得分)',
+    portfolioTitle: '标的汇总', portfolioSub: (n) => `共${n}个地点,按灾害分别评分。详细页面按录入顺序排列。`,
     colLocation: '地点', colCoords: '坐标',
     dataUsedTitle: (d) => `本次评估所使用的数据(生成日期:${d})。`,
-    provenance: { earthquakes: '地震', typhoons: '台风', rainfall: '降雨', elevation: '标高', freeze: '冻结灾害' },
+    provenance: { earthquakes: '地震', typhoons: '台风', rainfall: '降雨', elevation: '海拔', freeze: '冰冻灾害' },
     multiYearMean: '年多年平均', gumbelNote: 'CHIRPS年最大值,统计推算重现期', resampledNote: 'JAXA AW3D30,重采样至150米',
     disclaimerTitle: '免责声明。',
-    disclaimerBody: '本报告基于公开的历史及气候数据,提供筛查级别的灾害指标。不构成对未来事件的保证,不是预期损失估算,也不能作为核保、定价或承保决策的唯一依据。得分仅为中国大陆范围内的相对值。超出观测期的降雨数值为统计外推结果。标高与地形数据用于水灾风险得分的计算。本结果是基于区域尺度数据的简易评估,不能替代现场勘查。',
+    disclaimerBody: '本报告基于公开的历史及气候数据,提供初步筛查用的灾害指标。不构成对未来事件的保证,不是预期损失估算,也不能作为核保、定价或承保决策的唯一依据。得分仅为中国大陆范围内的相对值。超出观测期的降雨数值为统计外推结果。海拔与地形数据用于水灾风险得分的计算。本结果是基于区域尺度数据的简易评估,不能替代现场勘查。',
     copyright: (y) => `© ${y} YM @MSIG. 保留所有权利。`,
   },
 };
+
+// ---- 画面と共有する英語の判定結果を、レポートの言語に置き換える(2027年1月追加) ----
+const RPT_TERMS_I18N = {
+  ja: {
+    'River flooding': '河川の氾濫', 'Lake flooding': '湖の氾濫', 'Surface water flooding': '内水氾濫(豪雨による冠水)', 'Coastal storm surge': '高潮',
+    'river flooding': '河川の氾濫', 'lake flooding': '湖の氾濫', 'surface water flooding': '内水氾濫', 'coastal storm surge': '高潮',
+    'rivers (no data; lakes only)': '河川(データなし、湖のみで評価)', 'lakes (no data; rivers only)': '湖(データなし、河川のみで評価)',
+    'elevation (no data; height above water and local low points not reflected)': '標高(データなし、水面からの高さと窪地は未反映)',
+    'river confluence adjustment (no data)': '河川合流部の補正(データなし)', 'past flood record adjustment (no data)': '過去の洪水記録の補正(データなし)',
+    'Insufficient nearby elevation data to assess': '周辺の標高データが足りず判定できません', 'Surrounding terrain too flat to judge a local low point': '周辺が平坦なため、窪地かどうかは判定できません',
+    'Sits at the local low point': '周辺で最も低い場所にあります', 'Notably lower than nearby high ground': '周辺の高い場所よりかなり低い位置にあります',
+    'Mid-range relative to its surroundings': '周辺の中では中程度の高さです', 'Higher than most of its surroundings': '周辺の大半より高い位置にあります',
+    'Well above the surrounding low ground — relatively favorable': '周辺の低地より十分高く、比較的有利な位置です',
+    'No rainfall data (outside CHIRPS coverage)': '降雨データなし(CHIRPSの対象範囲外)', 'Water hazard not evaluated (data unavailable)': 'データを取得できないため水害は未評価',
+  },
+  zh: {
+    'River flooding': '河流洪水', 'Lake flooding': '湖泊洪水', 'Surface water flooding': '内涝(暴雨积水)', 'Coastal storm surge': '风暴潮',
+    'river flooding': '河流洪水', 'lake flooding': '湖泊洪水', 'surface water flooding': '内涝', 'coastal storm surge': '风暴潮',
+    'rivers (no data; lakes only)': '河流(无数据,仅按湖泊评估)', 'lakes (no data; rivers only)': '湖泊(无数据,仅按河流评估)',
+    'elevation (no data; height above water and local low points not reflected)': '海拔(无数据,未反映与水面的高差及低洼地形)',
+    'river confluence adjustment (no data)': '河流汇合处修正(无数据)', 'past flood record adjustment (no data)': '历史洪水记录修正(无数据)',
+    'Insufficient nearby elevation data to assess': '周边海拔数据不足,无法判断', 'Surrounding terrain too flat to judge a local low point': '周边地形平坦,无法判断是否为低洼处',
+    'Sits at the local low point': '位于周边最低处', 'Notably lower than nearby high ground': '明显低于周边较高地带',
+    'Mid-range relative to its surroundings': '在周边地形中处于中等高度', 'Higher than most of its surroundings': '高于周边大部分地区',
+    'Well above the surrounding low ground — relatively favorable': '明显高于周边低地,位置相对有利',
+    'No rainfall data (outside CHIRPS coverage)': '无降雨数据(超出CHIRPS覆盖范围)', 'Water hazard not evaluated (data unavailable)': '无法获取数据,未评估水灾',
+  },
+};
+function rptTerm(text, lang) { const d = RPT_TERMS_I18N[lang]; return (d && d[text]) || text; }
+// 主な原因。同率のときは複数が「A, B and C」の形で入る
+function rptMechanism(text, lang) {
+  if (!text || !RPT_TERMS_I18N[lang]) return text;
+  return text.split(/, | and /).map(x => rptTerm(x, lang)).join('、');
+}
+function rptTyphoonValue(info, lang) {
+  const words = (TYPHOON_TIER_LABELS_RPT_I18N[lang] || TYPHOON_TIER_LABELS_RPT_I18N.en)[info.windTier], kt = Math.round(info.estWind);
+  const many = info.totalEvents > 1;
+  if (lang === 'ja') return `推定風速 約${kt}kt、${words}の階級${many ? `、${info.totalYears}年間に${info.totalEvents}回` : ''}`;
+  if (lang === 'zh') return `推定风速约${kt}kt,相当于${words}${many ? `,${info.totalYears}年内${info.totalEvents}次` : ''}`;
+  return info.valueLabel;
+}
+function rptEarthquakeValue(info, lang) {
+  const a = `M${info.mag.toFixed(1)}`, d = `${Math.round(info.dist)}km`, i = info.intensity.toFixed(1);
+  if (lang === 'ja') return `${a}、震央まで${d}、推定烈度 約${i}度`;
+  if (lang === 'zh') return `${a},震中距${d},推定烈度约${i}度`;
+  return info.valueLabel;
+}
+function rptFreezeValue(info, lang) {
+  const partial = / — partial data/.test(info.valueLabel);
+  return info.ratio.toFixed(2) + (!partial ? '' : lang === 'ja' ? '、一部のデータなし(過小の可能性)' : lang === 'zh' ? ',部分数据缺失(可能低估)' : ' — partial data, may understate');
+}
 
 // 1地点分の4ハザード+降雨曲線+標高地形データをまとめて計算する(activeLayersに依存しない)
 async function computeReportData(lat, lon, lang) {
@@ -3797,8 +3858,8 @@ async function computeReportData(lat, lon, lang) {
   if (!reportCombined) {
     water = {
       label: reportRain === null && riverSpatialIndex && coastlinePointsIndex
-        ? 'No rainfall data (outside CHIRPS coverage)' // 共有フォールバック文言(未評価時のみ・低頻度)。多言語化は別途判断
-        : 'Water hazard not evaluated (data unavailable)',
+        ? rptTerm('No rainfall data (outside CHIRPS coverage)', lang)
+        : rptTerm('Water hazard not evaluated (data unavailable)', lang),
       color: NO_DATA_COLOR, colors: WARNING_TIER_COLORS, ratio: null,
       mech: { river: reportFluvial, surface: reportPluvial, surge: reportSurge },
     };
@@ -3814,19 +3875,19 @@ async function computeReportData(lat, lon, lang) {
       color: WARNING_TIER_COLORS[tier], colors: WARNING_TIER_COLORS, ratio: finalRisk,
       dominant: reportCombined.dominant, dominantKey: reportCombined.dominantKey,
       mech: { river: reportFluvial, surface: reportPluvial, surge: reportSurge },
-      caveat: waterCaveatText(reportCombined.missing, centerElev === null),
+      caveat: waterCaveatText(reportCombined.missing, centerElev === null, lang),
       byScenario,
     };
   }
 
   const eqInfo = earthquakeRiskInfo(lat, lon);
   const earthquake = eqInfo
-    ? { label: T.hazardLabel('earthquake', tierWords[eqInfo.tier], eqInfo.valueLabel), color: eqInfo.color, colors: EARTHQUAKE_TIER_COLORS, ratio: eqInfo.ratio }
+    ? { label: T.hazardLabel('earthquake', tierWords[eqInfo.tier], rptEarthquakeValue(eqInfo, lang)), color: eqInfo.color, colors: EARTHQUAKE_TIER_COLORS, ratio: eqInfo.ratio }
     : { label: earthquakeGeojsonCache ? T.noDataEq : T.eqUnavailable, color: NO_DATA_COLOR, colors: EARTHQUAKE_TIER_COLORS, ratio: null };
 
   const frInfo = freezeRiskInfo(lat, lon);
   const freeze = frInfo
-    ? { label: T.hazardLabel('freeze', tierWords[frInfo.tier], frInfo.valueLabel), color: frInfo.color, colors: WARNING_TIER_COLORS, ratio: frInfo.ratio,
+    ? { label: T.hazardLabel('freeze', tierWords[frInfo.tier], rptFreezeValue(frInfo, lang)), color: frInfo.color, colors: WARNING_TIER_COLORS, ratio: frInfo.ratio,
         fdd: frInfo.fdd, fddTRef: frInfo.fddTRef, fddReturnPeriodYears: frInfo.fddReturnPeriodYears,
         maxConsecFreezeDays: frInfo.maxConsecFreezeDays, coldWaveFreq: frInfo.coldWaveFreq, isSouth: frInfo.isSouth, heatingFactor: frInfo.heatingFactor }
     : { label: T.noDataFreeze, color: NO_DATA_COLOR, colors: WARNING_TIER_COLORS, ratio: null, isSouth: false };
@@ -3837,8 +3898,8 @@ async function computeReportData(lat, lon, lang) {
   // 地図ポップアップと共有のtyphoonRiskInfo()が英語で生成するため、ja/zhでも英語のまま。
   // 階級名そのものは下のrptTyphoonTiers図解で言語に応じて表示する。
   const typhoon = tyInfo
-    ? { label: T.hazardLabel('typhoon', typhoonWords[tyInfo.tier], tyInfo.valueLabel), color: tyInfo.color, colors: TYPHOON_TIER_COLORS, labels: TYPHOON_TIER_LABELS, tier: tyInfo.tier, ratio: tyInfo.ratio, freq: tyFreq }
-    : { label: typhoonNoDataLabel(), color: NO_DATA_COLOR, colors: TYPHOON_TIER_COLORS, labels: TYPHOON_TIER_LABELS, tier: null, ratio: null, freq: tyFreq };
+    ? { label: T.hazardLabel('typhoon', typhoonWords[tyInfo.tier], rptTyphoonValue(tyInfo, lang)), color: tyInfo.color, colors: TYPHOON_TIER_COLORS, labels: TYPHOON_TIER_LABELS, tier: tyInfo.tier, ratio: tyInfo.ratio, freq: tyFreq }
+    : { label: typhoonGeojsonCacheGlobal ? T.noDataTy : T.tyUnavailable, color: NO_DATA_COLOR, colors: TYPHOON_TIER_COLORS, labels: TYPHOON_TIER_LABELS, tier: null, ratio: null, freq: tyFreq };
 
   // 降雨再現期間: Current/+1.5/+2/+3℃の4シナリオをまとめて計算(グラフ用)
   const gumbel = rainfallGumbelParamsAt(lat, lon);
@@ -4068,15 +4129,15 @@ async function renderReportView(results, lang) {
   const rptHead = (rightLine) => `
       <div class="rpt-head">
         <div class="rpt-brand">
-          <div><div class="rpt-title">${T.title}</div><div class="rpt-subtitle">China Disaster Risk Information System</div></div>
+          <div><div class="rpt-title">${T.title}</div><div class="rpt-subtitle">${({ ja: '中国 自然災害リスク情報', zh: '中国自然灾害风险信息' })[lang] || 'China Disaster Risk Information System'}</div></div>
         </div>
         <div class="rpt-meta">${today}<br>WGS84 · ${lang === 'en' ? T.country.toUpperCase() : T.country}</div>
       </div>`;
 
   // データの版・観測期間。どのデータで判定した結果なのかが後から追えるようにする。
   const provenanceRows = [
-    [T.provenance.earthquakes, dataRanges.earthquake || 'unavailable'],
-    [T.provenance.typhoons, dataRanges.typhoonHazard || 'unavailable'],
+    [T.provenance.earthquakes, earthquakeGeojsonCache ? dataRanges.earthquake : T.unavailable],
+    [T.provenance.typhoons, dataRanges.typhoonHazard || T.unavailable],
     [T.provenance.freeze, dataRanges.freeze + ' ' + T.multiYearMean],
     [T.provenance.rainfall, T.gumbelNote],
     [T.provenance.elevation, T.resampledNote],
@@ -4084,10 +4145,10 @@ async function renderReportView(results, lang) {
   const rptProvenance = `
       <div class="rpt-footer">
         <b>${T.dataUsedTitle(today)}</b>
-        ${provenanceRows.map(([k, v]) => `${k}: ${v}.`).join(' ')}
+        ${provenanceRows.map(([k, v]) => `${k}: ${v}${lang === 'en' ? '. ' : '。'}`).join('')}
         ${earthquakeFallbackLive ? `<b> ${T.eqWarning}</b>` : ''}
         <div style="margin-top:5px;">
-          ${DATA_ATTRIBUTION.filter(([k]) => k !== 'Base map').map(([k, v]) => `${k}: ${v}`).join(' · ')}
+          ${DATA_ATTRIBUTION.filter(([k]) => k !== 'Base map').map(([k, v]) => `${(RPT_SOURCE_NAMES[lang] || {})[k] || k}: ${v}`).join(' · ')}
         </div>
       </div>`;
 
@@ -4142,7 +4203,7 @@ async function renderReportView(results, lang) {
   const FZ_LBL = ({
     en: { spell: 'Longest freezing spell', days: 'days', waves: 'Cold waves per year', intensity: n => `Freezing intensity (${n}-yr level)`, dayU: 'day' },
     ja: { spell: '最長の連続氷点下', days: '日', waves: '年間の寒波回数', intensity: n => `凍結の強さ(${n}年確率)`, dayU: '日' },
-    zh: { spell: '最长连续冰冻', days: '天', waves: '年均寒潮次数', intensity: n => `冻结强度(${n}年一遇)`, dayU: '天' },
+    zh: { spell: '最长连续冰冻', days: '天', waves: '年均寒潮次数', intensity: n => `冰冻强度(${n}年一遇)`, dayU: '天' },
   })[lang] || null;
   const CL = HAZARD_CLIMATE_I18N[lang] || HAZARD_CLIMATE_I18N.en;
   const climateBox = (key) => `
@@ -4232,14 +4293,14 @@ async function renderReportView(results, lang) {
         <div class="rpt-desc">${HAZARD_DESCRIPTIONS_I18N[lang].water}</div>
         ${waterMechChips(r.data.water)}
         <div style="margin-top:10px;"><span class="rpt-badge" style="background:${rptBadgeColors(r.data.water.color).bg}; color:${rptBadgeColors(r.data.water.color).text};">${r.data.water.label}</span></div>
-        ${r.data.water.dominant ? `<div class="rpt-comment">${T.dominantMech(r.data.water.dominant)}</div>` : ''}
+        ${r.data.water.dominant ? `<div class="rpt-comment">${T.dominantMech(rptMechanism(r.data.water.dominant, lang))}</div>` : ''}
         ${r.data.water.caveat ? `<div class="rpt-comment" style="color:#C13A2E;font-weight:700;">${r.data.water.caveat}</div>` : ''}
         ${r.data.water.byScenario ? `
         <div class="rpt-kv" style="margin-top:8px;">
           ${r.data.water.byScenario.map(sc => `
             <div class="rpt-kv-item">
               <div class="rpt-kv-k">${sc.warming === 0 ? T.scCurrent : '+' + sc.warming + '°C'}</div>
-              <div class="rpt-kv-v">${sc.finalRisk === null ? 'n/a' : sc.finalRisk.toFixed(2)}</div>
+              <div class="rpt-kv-v">${sc.finalRisk === null ? '—' : sc.finalRisk.toFixed(2)}</div>
             </div>`).join('')}
         </div>
         <div class="rpt-desc" style="margin-top:2px;">${T.scNote}</div>` : ''}
@@ -4271,7 +4332,7 @@ async function renderReportView(results, lang) {
 
         <!-- 標高・3D地形図: ユーザー確認済みにつき描画方法(Plotly surface)は変更しない。
              周囲の説明文のみ多言語化する。depLabel.textは地図ポップアップと共有の
-             depressionFactorLabel()が英語で返すため、ja/zhでもこの部分だけ英語のまま。 -->
+             depressionFactorLabel()の英語を rptTerm() で各言語に置き換える。 -->
         <div>
           <div class="rpt-h" style="font-size:9.5px;">${T.terrainTitle}</div>
           <div class="rpt-desc">${r.data.centerElev === null ? T.terrainNoData : T.terrainBody}</div>
@@ -4282,7 +4343,7 @@ async function renderReportView(results, lang) {
               <div class="rpt-kv-v">${r.data.centerElev.toFixed(1)} m</div>
             </div>
           </div>
-          <div class="rpt-desc" style="margin-top:2px;">${r.data.depLabel.text}, ${T.terrainNoteSuffix}</div>
+          <div class="rpt-desc" style="margin-top:2px;">${rptTerm(r.data.depLabel.text, lang)}${lang === 'en' ? ', ' : ''}${T.terrainNoteSuffix}</div>
           <div id="rptTerrain${i}" style="width:100%; height:170px;"></div>`}
         </div>
         </div>
@@ -4343,7 +4404,7 @@ async function renderReportView(results, lang) {
         new Chart(canvas, {
           type: 'line',
           data: {
-            labels: RAINFALL_RETURN_PERIODS_YR.map(T => `${T}yr`),
+            labels: RAINFALL_RETURN_PERIODS_YR.map(yr => T.axis.yr(yr)),
             datasets: r.data.rainfallCurves.map((c, ci) => ({
               data: c.values, borderColor: colors[ci], backgroundColor: 'transparent', tension: 0.35, pointRadius: 2,
             })),
@@ -4353,7 +4414,7 @@ async function renderReportView(results, lang) {
             plugins: { legend: { display: false }, tooltip: { enabled: false } },
             scales: {
               y: { title: { display: true, text: 'mm', color: '#898781', font: { size: 10 } }, ticks: { color: '#898781', font: { size: 10 } }, grid: { color: '#e1e0d9' } },
-              x: { title: { display: true, text: 'return period', color: '#898781', font: { size: 10 } }, ticks: { color: '#898781', font: { size: 10 } }, grid: { display: false } },
+              x: { title: { display: true, text: T.axis.rp, color: '#898781', font: { size: 10 } }, ticks: { color: '#898781', font: { size: 10 } }, grid: { display: false } },
             },
           },
         });
@@ -4382,19 +4443,19 @@ async function renderReportView(results, lang) {
         contours: { z: { show: true, usecolormap: false, color: '#00000033', width: 1, project: { z: false } } },
         lighting: { ambient: 0.75, diffuse: 0.8, specular: 0.08, roughness: 0.9 },
         lightposition: { x: -1000, y: 1000, z: 3000 },
-        colorbar: { title: { text: 'elevation (m)', side: 'right', font: { size: 10, color: '#52514e' } }, tickfont: { size: 9, color: '#898781' }, thickness: 12, len: 0.7 },
+        colorbar: { title: { text: T.axis.elev, side: 'right', font: { size: 10, color: '#52514e' } }, tickfont: { size: 9, color: '#898781' }, thickness: 12, len: 0.7 },
       }, {
         type: 'scatter3d', mode: 'markers+text', x: [0], y: [0], z: [centerMarkerZ],
-        text: ['Search point'], textposition: 'top center',
+        text: [T.axis.site], textposition: 'top center',
         textfont: { size: 10, color: '#0b0b0b' },
         marker: { size: 6, color: '#0b0b0b', symbol: 'diamond', line: { color: '#ffffff', width: 1.5 } },
         showlegend: false, hoverinfo: 'skip',
       }], {
         margin: { l: 0, r: 0, t: 0, b: 0 },
         scene: {
-          xaxis: { title: { text: 'E–W (m)', font: { size: 9, color: '#898781' } }, tickfont: { size: 8, color: '#898781' }, gridcolor: '#e1e0d9' },
-          yaxis: { title: { text: 'N–S (m)', font: { size: 9, color: '#898781' } }, tickfont: { size: 8, color: '#898781' }, gridcolor: '#e1e0d9' },
-          zaxis: { title: { text: 'elevation (m)', font: { size: 9, color: '#898781' } }, tickfont: { size: 8, color: '#898781' }, range: [zMin - zSpan * 0.08, zMax + zSpan * 0.20] },
+          xaxis: { title: { text: T.axis.ew, font: { size: 9, color: '#898781' } }, tickfont: { size: 8, color: '#898781' }, gridcolor: '#e1e0d9' },
+          yaxis: { title: { text: T.axis.ns, font: { size: 9, color: '#898781' } }, tickfont: { size: 8, color: '#898781' }, gridcolor: '#e1e0d9' },
+          zaxis: { title: { text: T.axis.elev, font: { size: 9, color: '#898781' } }, tickfont: { size: 8, color: '#898781' }, range: [zMin - zSpan * 0.08, zMax + zSpan * 0.20] },
           // 水平3.15kmに対し標高差が数mしかない地点では、実スケールだと完全に平らに見える。
           // 縦横比を固定して、起伏が常に箱の高さの一定割合を占めるようにする(誇張表示)。
           aspectmode: 'manual', aspectratio: { x: 1, y: 1, z: 0.42 },
