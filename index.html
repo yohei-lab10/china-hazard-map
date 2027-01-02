@@ -361,6 +361,7 @@
   .sf-field input::placeholder { color: var(--text-faint); font-weight: 500; font-size: 13px; }
   .sf-field input:focus, .report-loc-row input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   .seg { display: flex; gap: 3px; height: 40px; padding: 3px; border-radius: 20px; background: rgba(14,31,18,0.5); }
+  .rep-lbl { font-size: 12px; color: var(--text-muted); margin: 10px 0 6px; }
   .seg-opt { flex: 1; position: relative; display: flex; }
   .seg-opt input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
   .seg-opt span {
@@ -3528,31 +3529,26 @@ function syncReportLocationFromSearch(lat, lon) {
   }
 }
 
+// レポートの言語は、前回選んだものを端末に覚えておく(使えない環境では英語に戻るだけ)
+function reportLangSaved() {
+  try { const v = localStorage.getItem('reportLang'); return ['en', 'ja', 'zh'].includes(v) ? v : 'en'; } catch (e) { return 'en'; }
+}
+function updateReportButton() {
+  const v = document.querySelector('input[name="reportLang"]:checked').value;
+  document.getElementById('reportGenerateBtn').textContent = `Generate report (${{ en: 'English', ja: '日本語', zh: '中文' }[v]})`;
+}
+
 function renderReportPanel() {
   const panel = document.getElementById('reportPanel');
   panel.innerHTML = `
     <div style="font-family:'JetBrains Mono', monospace; font-size:10.5px; font-weight:700; letter-spacing:0.5px; color:var(--text-primary); margin-bottom:8px;">INTEGRATED REPORT</div>
-    <div style="display:flex; flex-wrap:wrap; gap:6px 14px; margin-bottom:10px;">
-      <label style="display:flex; align-items:center; gap:5px; font-size:10.5px; color:var(--text-muted); white-space:nowrap;">
-        <input type="radio" name="reportCoordSystem" value="wgs84" checked style="width:14px;height:14px;">WGS84
-      </label>
-      <label style="display:flex; align-items:center; gap:5px; font-size:10.5px; color:var(--text-muted); white-space:nowrap;">
-        <input type="radio" name="reportCoordSystem" value="gcj02" style="width:14px;height:14px;">GCJ-02 (高德)
-      </label>
-      <label style="display:flex; align-items:center; gap:5px; font-size:10.5px; color:var(--text-muted); white-space:nowrap;">
-        <input type="radio" name="reportCoordSystem" value="bd09" style="width:14px;height:14px;">BD-09 (百度)
-      </label>
+    <div class="rep-lbl">Report language / レポートの言語 / 报告语言</div>
+    <div class="seg" role="radiogroup" aria-label="Report language">
+      ${[['en', 'English'], ['ja', '日本語'], ['zh', '中文']].map(([v, t]) => `<label class="seg-opt"><input type="radio" name="reportLang" value="${v}"${v === reportLangSaved() ? ' checked' : ''}><span>${t}</span></label>`).join('')}
     </div>
-    <div style="display:flex; flex-wrap:wrap; gap:6px 14px; margin-bottom:10px;">
-      <label style="display:flex; align-items:center; gap:5px; font-size:10.5px; color:var(--text-muted); white-space:nowrap;">
-        <input type="radio" name="reportLang" value="en" checked style="width:14px;height:14px;">English
-      </label>
-      <label style="display:flex; align-items:center; gap:5px; font-size:10.5px; color:var(--text-muted); white-space:nowrap;">
-        <input type="radio" name="reportLang" value="ja" style="width:14px;height:14px;">日本語
-      </label>
-      <label style="display:flex; align-items:center; gap:5px; font-size:10.5px; color:var(--text-muted); white-space:nowrap;">
-        <input type="radio" name="reportLang" value="zh" style="width:14px;height:14px;">中文
-      </label>
+    <div class="rep-lbl">Coordinate system</div>
+    <div class="seg" role="radiogroup" aria-label="Report coordinate system" style="margin-bottom:12px;">
+      ${[['wgs84', 'WGS84'], ['gcj02', 'GCJ-02'], ['bd09', 'BD-09']].map(([v, t]) => `<label class="seg-opt"><input type="radio" name="reportCoordSystem" value="${v}"${v === 'wgs84' ? ' checked' : ''}><span>${t}</span></label>`).join('')}
     </div>
     <div id="reportLocList"></div>
     <button class="report-add-btn" id="reportAddBtn">+ Add location</button>
@@ -3565,6 +3561,11 @@ function renderReportPanel() {
     renderReportLocList();
   });
   document.getElementById('reportGenerateBtn').addEventListener('click', generateIntegratedReport);
+  panel.querySelectorAll('input[name="reportLang"]').forEach(el => el.addEventListener('change', () => {
+    try { localStorage.setItem('reportLang', el.value); } catch (e) { /* 保存できなくても動作に影響なし */ }
+    updateReportButton();
+  }));
+  updateReportButton();
 }
 
 function renderReportLocList() {
