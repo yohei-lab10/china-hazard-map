@@ -24,6 +24,10 @@ name: Update Hazard Data
         description: "Run CHIRPS rainfall risk grid update"
         type: boolean
         default: false
+      run_rainfall_compare:
+        description: "Compare CHIRPS v2 and v3 (temporary)"
+        type: boolean
+        default: false
       run_lakes:
         description: "Regenerate data/lakes.geojson from HydroLAKES (downloads ~763MB, one-time — rarely needs to change once generated)"
         type: boolean
@@ -213,6 +217,39 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add data/rainfall_risk.geojson data/rainfall_annual_max_cache.json
           git diff --staged --quiet || git commit -m "chore: update rainfall_risk.geojson [auto]"
+          for i in 1 2 3 4 5; do
+            git pull --rebase -X theirs origin main && git push && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 5))
+          done
+          exit 1
+
+  # 【2027年1月】CHIRPS v2の提供終了に伴い、v3のどちらの種類を使うか比べるための一時的なジョブ。
+  # 今の降雨データ(rainfall_risk.geojson)は変更しない。比較が終わったら、このジョブとスクリプトは削除する。
+  compare-rainfall:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: compare-rainfall
+      cancel-in-progress: false
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.run_rainfall_compare == 'true'
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install rasterio requests numpy
+      - name: Compare CHIRPS versions
+        run: python scripts/compare_chirps.py --out data/chirps_compare.json
+      - name: Commit and push if changed
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if [ ! -f data/chirps_compare.json ]; then exit 0; fi
+          git add data/chirps_compare.json
+          git diff --staged --quiet || git commit -m "chore: compare CHIRPS v2 and v3 [auto]"
           for i in 1 2 3 4 5; do
             git pull --rebase -X theirs origin main && git push && exit 0
             git rebase --abort 2>/dev/null || true
