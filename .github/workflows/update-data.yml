@@ -8,6 +8,14 @@ name: Update Hazard Data
     - cron: "0 7 * * 1,3,5"
   workflow_dispatch:
     inputs:
+      run_earthquakes:
+        description: "Update earthquakes"
+        type: boolean
+        default: true
+      run_typhoons:
+        description: "Update typhoons"
+        type: boolean
+        default: true
       flood_gpkg_url:
         description: "DFO flood GeoPackage (.gpkg) URL (leave empty to skip flood update)"
         type: string
@@ -26,10 +34,6 @@ name: Update Hazard Data
         default: ""
       run_freeze:
         description: "Run freeze hazard (frozen pipe risk) update from NASA POWER — climate data, rarely needs to change once generated"
-        type: boolean
-        default: false
-      run_freeze_calibration:
-        description: "TEMPORARY: run calibrate_freeze_thresholds.py to derive absolute FDD tier thresholds from past damage events. Remove this input+job once thresholds are finalized."
         type: boolean
         default: false
 
@@ -76,10 +80,21 @@ permissions:
 # (デフォルト20年)ため、余裕を持ってtimeoutを180分に設定。
 # ============================================================================
 
+# ============================================================================
+# 【2027年1月改訂】
+# ・手動実行で、地震と台風の更新を選べるようにした(既定はどちらもオン。従来は必ず動いた)。
+# ・複数のジョブが同時に保存しようとすると push が失敗しうるため、最大5回まで
+#   「最新を取り込んで保存」をやり直す。同じデータのジョブは同時に動かさない。
+# ・凍結の較正ジョブ(calibrate-freeze)を削除した。対象の旧方式は2026年10月に廃止済み。
+# ============================================================================
+
 jobs:
   update-earthquakes:
     runs-on: ubuntu-latest
-    if: github.event.schedule == '0 6 * * *' || github.event_name == 'workflow_dispatch'
+    concurrency:
+      group: update-earthquakes
+      cancel-in-progress: false
+    if: github.event.schedule == '0 6 * * *' || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_earthquakes == 'true')
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -93,12 +108,19 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add data/earthquakes.geojson
           git diff --staged --quiet || git commit -m "chore: update earthquakes.geojson [auto]"
-          git pull --rebase -X theirs origin main
-          git push
+          for i in 1 2 3 4 5; do
+            git pull --rebase -X theirs origin main && git push && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 5))
+          done
+          exit 1
 
   update-typhoons:
     runs-on: ubuntu-latest
-    if: github.event.schedule == '0 7 * * 1,3,5' || github.event_name == 'workflow_dispatch'
+    concurrency:
+      group: update-typhoons
+      cancel-in-progress: false
+    if: github.event.schedule == '0 7 * * 1,3,5' || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_typhoons == 'true')
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -114,11 +136,18 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add data/typhoons.geojson
           git diff --staged --quiet || git commit -m "chore: update typhoons.geojson [auto]"
-          git pull --rebase -X theirs origin main
-          git push
+          for i in 1 2 3 4 5; do
+            git pull --rebase -X theirs origin main && git push && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 5))
+          done
+          exit 1
 
   update-floods:
     runs-on: ubuntu-latest
+    concurrency:
+      group: update-floods
+      cancel-in-progress: false
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.flood_gpkg_url != ''
     steps:
       - uses: actions/checkout@v7
@@ -128,18 +157,27 @@ jobs:
       - name: Install dependencies
         run: pip install geopandas requests
       - name: Fetch floods
-        run: python scripts/fetch_floods.py --gpkg-url "${{ github.event.inputs.flood_gpkg_url }}" --out data/floods.geojson
+        env:
+          GPKG_URL: ${{ github.event.inputs.flood_gpkg_url }}
+        run: python scripts/fetch_floods.py --gpkg-url "$GPKG_URL" --out data/floods.geojson
       - name: Commit and push if changed
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add data/floods.geojson
           git diff --staged --quiet || git commit -m "chore: update floods.geojson [auto]"
-          git pull --rebase -X theirs origin main
-          git push
+          for i in 1 2 3 4 5; do
+            git pull --rebase -X theirs origin main && git push && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 5))
+          done
+          exit 1
 
   update-rainfall:
     runs-on: ubuntu-latest
+    concurrency:
+      group: update-rainfall
+      cancel-in-progress: false
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.run_rainfall == 'true'
     # 2026年8月改訂: fetch_rainfall.pyが「直近180日の近似値」方式から「年最大値+
     # Gumbel分布フィット」方式に変更されたことに伴い更新。
@@ -175,8 +213,12 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add data/rainfall_risk.geojson data/rainfall_annual_max_cache.json
           git diff --staged --quiet || git commit -m "chore: update rainfall_risk.geojson [auto]"
-          git pull --rebase -X theirs origin main
-          git push
+          for i in 1 2 3 4 5; do
+            git pull --rebase -X theirs origin main && git push && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 5))
+          done
+          exit 1
 
   # 【2026年9月追加】外水氾濫(機構1)に湖沼を組み込むための、HydroLAKESからの
   # 一括抽出ジョブ。太湖・洪澤湖・青海湖を標高タイルから「発見」しようとした
@@ -189,6 +231,9 @@ jobs:
   # 面積と間引いた湖岸点群だけを持つ小さいファイルだけがコミットされる。
   update-lakes:
     runs-on: ubuntu-latest
+    concurrency:
+      group: update-lakes
+      cancel-in-progress: false
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.run_lakes == 'true' && github.event.inputs.hydrolakes_url != ''
     timeout-minutes: 60
     steps:
@@ -199,15 +244,21 @@ jobs:
       - name: Install dependencies
         run: pip install geopandas requests
       - name: Fetch lakes
-        run: python scripts/fetch_lakes.py --hydrolakes-url "${{ github.event.inputs.hydrolakes_url }}" --out data/lakes.geojson
+        env:
+          HYDROLAKES_URL: ${{ github.event.inputs.hydrolakes_url }}
+        run: python scripts/fetch_lakes.py --hydrolakes-url "$HYDROLAKES_URL" --out data/lakes.geojson
       - name: Commit and push if changed
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add data/lakes.geojson
           git diff --staged --quiet || git commit -m "chore: generate lakes.geojson from HydroLAKES [auto]"
-          git pull --rebase -X theirs origin main
-          git push
+          for i in 1 2 3 4 5; do
+            git pull --rebase -X theirs origin main && git push && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 5))
+          done
+          exit 1
 
   # 【2026年9月追加】凍結ハザード(水道管凍結・破裂リスク)。詳細は上のコメントブロックと
   # scripts/fetch_freeze.py のdocstring参照。NASA POWERは認証・APIキー不要のため
@@ -235,23 +286,9 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add data/freeze_risk.geojson
           git diff --staged --quiet || git commit -m "chore: update freeze_risk.geojson [auto]"
-          git pull --rebase -X theirs origin main
-          git push
-
-  # 【一時ジョブ・要削除】①FDDの絶対閾値を過去の実被害事例から逆算するための
-  # 較正専用ジョブ。何もリポジトリにコミットしない(ログ出力を見るだけ)。
-  # 閾値が確定したら、この入力(run_freeze_calibration)とこのジョブ、および
-  # scripts/calibrate_freeze_thresholds.py 自体を削除してよい。
-  calibrate-freeze:
-    runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.run_freeze_calibration == 'true'
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.11"
-      - name: Install dependencies
-        run: pip install requests
-      - name: Run calibration (see output below in this step's log)
-        run: python scripts/calibrate_freeze_thresholds.py
+          for i in 1 2 3 4 5; do
+            git pull --rebase -X theirs origin main && git push && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 5))
+          done
+          exit 1
