@@ -873,7 +873,7 @@
 <script src="https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js"></script>
 <script>
 // 版の番号。レポート画面とPDFの最後に表示する。index.htmlを直すたびに更新する(古い版が開かれていないか見分けるため)。
-const APP_VERSION = '2027-01-02.4';
+const APP_VERSION = '2027-01-02.5';
 // Peril identity colors (used for chip dots / markers — distinguishes hazard TYPE)
 // 【2026年10月改訂】暗色テーマ+ブランド緑との衝突回避のため、識別色を変更した
 // (水害は緑→青。緑はMSIGブランド色とリスク「Low」に使うため)。
@@ -4411,6 +4411,20 @@ async function generateIntegratedReport() {
     }
 
     if (results.length === 0) { status.textContent = 'No valid coordinates entered.'; btn.disabled = false; return; }
+
+    // 標高がない地点は、座標の打ち間違い(海の上や国外)が多い。PDFを作る前に確認する。
+    const noElev = results.filter(x => x.data.centerElev === null);
+    if (noElev.length) {
+      const list = noElev.map(x => `${x.name} (${x.lat.toFixed(4)}, ${x.lon.toFixed(4)})`).join('\n');
+      const msg = { en: `No elevation data for:\n${list}\nThe coordinates may be mistyped (at sea or outside China), or the connection failed.\nCreate the report anyway?`,
+        ja: `標高データがない地点があります:\n${list}\n座標の入力誤り(海の上、国外)か、通信の失敗の可能性があります。\nこのまま作成しますか?`,
+        zh: `以下地点没有海拔数据:\n${list}\n可能是坐标输入有误(海上或境外),或网络连接失败。\n是否继续生成?` }[lang];
+      if (!confirm(msg)) {
+        status.textContent = `Stopped: check the coordinates of ${noElev.map(x => x.name).join(', ')}.`;
+        btn.disabled = false;
+        return;
+      }
+    }
 
     const { jsPDF } = window.jspdf;
     const A4_W_MM = 210, A4_H_MM = 297;
