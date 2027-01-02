@@ -157,6 +157,31 @@
   #reportView .rpt-explain p { break-inside: avoid; font-size: 8px; line-height: 1.45; color: #33463A; margin: 0 0 5px; }
   #reportView .rpt-explain p:last-child { margin-bottom: 0; }
   #reportView .rpt-explain b { color: #2C5F31; font-weight: 700; }
+  /* 【2027年1月】1拠点3ページ化(1枚目=一覧と水害、2枚目=凍結と台風、3枚目=地震)にあわせて文字を拡大 */
+  #reportView .rpt-fit .rpt-explain p { font-size: 9.6px; }
+  #reportView .rpt-fit .rpt-sec-body .rpt-desc { font-size: 9.6px; }
+  #reportView .rpt-fit .rpt-kv-k { font-size: 9px; letter-spacing: .6px; }
+  #reportView .rpt-inline { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 8px; }
+  #reportView .rpt-inline .rpt-comment, #reportView .rpt-inline .rpt-kv, #reportView .rpt-inline .rpt-desc { margin: 0 !important; }
+  #reportView .rpt-big .rpt-section { margin-bottom: 16px; }
+  #reportView .rpt-big .rpt-sec-body { padding: 14px 18px 16px; }
+  #reportView .rpt-big .rpt-explain { padding: 10px 14px; margin-bottom: 10px; }
+  #reportView .rpt-big .rpt-explain p { font-size: 11.5px; line-height: 1.55; margin-bottom: 7px; }
+  #reportView .rpt-big .rpt-sec-body .rpt-desc { font-size: 11px; line-height: 1.6; }
+  #reportView .rpt-big .rpt-sec-body .rpt-comment { font-size: 12px; margin-top: 8px; }
+  #reportView .rpt-big .rpt-sec-ttl { font-size: 17px; }
+  #reportView .rpt-big .rpt-sec-sub { font-size: 10.5px; }
+  #reportView .rpt-big .rpt-badge { font-size: 13px; }
+  #reportView .rpt-big .rpt-kv-k { font-size: 10.5px; }
+  #reportView .rpt-big .rpt-kv-v { font-size: 17px; }
+  #reportView .rpt-big .rpt-tier-kt { font-size: 10px; }
+  #reportView .rpt-big .rpt-tier-nm { font-size: 11px; }
+  #reportView .rpt-big .rpt-h { font-size: 12px !important; }
+  #reportView .rpt-big table.rpt-eq th { font-size: 10.5px; }
+  #reportView .rpt-big table.rpt-eq td { font-size: 13px; padding: 8px 6px; }
+  #reportView .rpt-big .rpt-footer { font-size: 9.6px; line-height: 1.6; }
+  #reportView .rpt-page-loc { font-size: 15px; font-weight: 700; color: #152E1A; margin-bottom: 12px; }
+  #reportView .rpt-page-loc span { font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 400; color: #5F7262; margin-left: 10px; }
   #reportView .rpt-scale { display: flex; gap: 3px; margin-top: 12px; }
   #reportView .rpt-scale i { flex: 1; height: 4px; border-radius: 2px; display: block; }
   #reportView .rpt-scale-lbl { display: flex; justify-content: space-between; font-size: 8.5px; color: #8FA092; margin-top: 4px; letter-spacing: .3px; }
@@ -4336,7 +4361,7 @@ async function generateIntegratedReport() {
     status.textContent = `Building PDF: ${step}…`;
     await renderReportView(results, lang, part);
     const pages = document.querySelectorAll('#reportView .rpt-page');
-    let leadFrac = 1; // 直前の1枚目が紙の横幅に占める割合(2枚目の幅合わせに使う)
+    let leadFrac = 1; // 直前の1枚目が紙の横幅に占める割合(2・3枚目の幅合わせに使う)
     for (let i = 0; i < pages.length; i++) {
       // 【2026年9月改訂】従来は各拠点1ページぶんの全内容を改ページなしで1枚の縦長ページに
       // 収めていたが、実際の印刷・配布物としてA4に合わない問題があったため、標準A4
@@ -4576,6 +4601,11 @@ async function renderReportView(results, lang, only) {
     </div>`;
   }
 
+  // 2・3枚目だけを見ても、どの拠点のページか分かるようにする
+  const pageLoc = r => {
+    const xy = `${EX.latitude} ${r.lat.toFixed(4)}　${EX.longitude} ${r.lon.toFixed(4)}`;
+    return `<div class="rpt-page-loc">${isCoordName(r.name) ? xy : `${escapeHtml(r.name)}<span>${xy}</span>`}</div>`;
+  };
   view.innerHTML = summaryHtml + shown.map((r, i) => `
     <div class="rpt-page rpt-fit">
       ${rptHead()}
@@ -4591,8 +4621,8 @@ async function renderReportView(results, lang, only) {
         ${explainBox('water')}
         <div class="rpt-desc">${HAZARD_DESCRIPTIONS_I18N[lang].water}</div>
         ${waterMechChips(r.data.water)}
-        <div style="margin-top:10px;"><span class="rpt-badge" style="background:${rptBadgeColors(r.data.water.color).bg}; color:${rptBadgeColors(r.data.water.color).text};">${r.data.water.label}</span></div>
-        ${r.data.water.dominant ? `<div class="rpt-comment">${T.dominantMech(rptMechanism(r.data.water.dominant, lang))}</div>` : ''}
+        <div class="rpt-inline"><span class="rpt-badge" style="background:${rptBadgeColors(r.data.water.color).bg}; color:${rptBadgeColors(r.data.water.color).text};">${r.data.water.label}</span>
+        ${r.data.water.dominant ? `<div class="rpt-comment">${T.dominantMech(rptMechanism(r.data.water.dominant, lang))}</div>` : ''}</div>
         ${r.data.water.caveat ? `<div class="rpt-comment" style="color:#C13A2E;font-weight:700;">${r.data.water.caveat}</div>` : ''}
         ${r.data.water.byScenario ? `
         <div class="rpt-kv" style="margin-top:8px;">
@@ -4622,7 +4652,7 @@ async function renderReportView(results, lang, only) {
             </div>`).join('')}
           </div>
           <div class="rpt-desc" style="margin-top:2px;">${T.cmaNote}</div>
-          <div style="margin:6px 0 4px;"><canvas id="rptChart${i}" width="300" height="170"></canvas></div>
+          <div style="margin:6px 0 4px;"><canvas id="rptChart${i}" width="300" height="150"></canvas></div>
           <div style="display:flex; flex-wrap:wrap; gap:12px; font-size:9.5px; color:#52514e;">
             ${RAINFALL_WARMING_SCENARIOS.map((w, wi) => `
             <span><span style="display:inline-block;width:8px;height:8px;background:${CURVE_COLORS_RPT[wi]};border-radius:2px;margin-right:4px;"></span>${w === 0 ? T.scCurrent : '+' + w + '°C'}</span>`).join('')}
@@ -4643,15 +4673,16 @@ async function renderReportView(results, lang, only) {
             </div>
           </div>
           <div class="rpt-desc" style="margin-top:2px;">${rptTerm(r.data.depLabel.text, lang)}${lang === 'en' ? ', ' : ''}${T.terrainNoteSuffix}</div>
-          <div id="rptTerrain${i}" style="width:100%; height:170px;"></div>`}
+          <div id="rptTerrain${i}" style="width:100%; height:160px;"></div>`}
         </div>
         </div>
         </div>
       </div>
 
     </div>
-    <div class="rpt-page rpt-fit rpt-fit-follow">
+    <div class="rpt-page rpt-fit rpt-fit-follow rpt-big">
       ${rptHead()}
+      ${pageLoc(r)}
       <div class="rpt-section">
         ${secHead('freeze', r.data.freeze.ratio)}
         <div class="rpt-sec-body">
@@ -4680,6 +4711,10 @@ async function renderReportView(results, lang, only) {
         </div>
       </div>
 
+    </div>
+    <div class="rpt-page rpt-fit rpt-fit-follow rpt-big">
+      ${rptHead()}
+      ${pageLoc(r)}
       <div class="rpt-section">
         ${secHead('earthquake', r.data.earthquake.ratio)}
         <div class="rpt-sec-body">
@@ -4770,7 +4805,7 @@ async function renderReportView(results, lang, only) {
           const img = document.createElement('img');
           img.src = dataUrl;
           img.style.width = '100%';
-          img.style.height = '170px';
+          img.style.height = '160px';
           img.style.display = 'block';
           try { Plotly.purge(terrainDiv); } catch (e) { /* 片付けに失敗しても続ける */ } // 描画の枠を解放する
           terrainDiv.replaceWith(img);
