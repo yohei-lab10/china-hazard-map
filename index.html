@@ -3662,6 +3662,7 @@ const RPT_I18N = {
     observedLbl: (yrs) => `Observed (${yrs || '—'}yr avg)`, yearLbl: (T) => `${T}-year`,
     cmaNote: 'For reference: CMA classifies 50mm+ as rainstorm, 100mm+ as heavy rainstorm, 250mm+ as extreme rainstorm.',
     terrainTitle: 'Terrain around the site (approx. 1.05km)',
+    terrainFailed: 'The terrain chart could not be drawn on this device. The score is not affected.',
     terrainNoData: 'Elevation data is not available for this site, so the terrain chart is omitted.',
     terrainBody: 'Terrain sampled from 150m elevation tiles around the site. Vertical scale exaggerated for visibility.',
     elevation: 'Elevation', terrainNoteSuffix: 'considering the surrounding ~1.05km (roughly 450m in each direction from the site) — factored into the score above.',
@@ -3701,6 +3702,7 @@ const RPT_I18N = {
     observedLbl: (yrs) => `観測値(${yrs || '—'}年平均)`, yearLbl: (T) => `${T}年確率`,
     cmaNote: '参考:中国気象局は50mm以上を暴雨、100mm以上を大暴雨、250mm以上を特大暴雨と分類。',
     terrainTitle: '敷地周辺の地形(約1.05km)',
+    terrainFailed: 'この端末では地形図を描けませんでした。スコアには影響しません。',
     terrainNoData: 'この地点の標高データがないため、地形図は省略しています。',
     terrainBody: '敷地周辺の地形を150m標高タイルからサンプリング。見やすさのため鉛直方向を誇張。',
     elevation: '標高', terrainNoteSuffix: '(約1.05km四方で比較。上のスコアに反映済み)',
@@ -3740,6 +3742,7 @@ const RPT_I18N = {
     observedLbl: (yrs) => `观测值(${yrs || '—'}年平均)`, yearLbl: (T) => `${T}年一遇`,
     cmaNote: '参考:中国气象局将50毫米以上定义为暴雨,100毫米以上为大暴雨,250毫米以上为特大暴雨。',
     terrainTitle: '场地周边地形(约1.05公里)',
+    terrainFailed: '本设备无法绘制地形图,不影响得分。',
     terrainNoData: '该地点无海拔数据,因此省略地形图。',
     terrainBody: '从150米海拔数据采样场地周边地形。为便于观察,垂直方向已做夸张处理。',
     elevation: '海拔', terrainNoteSuffix: '(与周边约1.05公里见方比较,已计入上方得分)',
@@ -3950,13 +3953,18 @@ function rptBadgeColors(hexColor) {
   return { bg: hexColor + '22', text: hexColor };
 }
 
-async function loadScriptOnce(src) {
-  if (document.querySelector(`script[src="${src}"]`)) return;
-  await new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = src; s.onload = resolve; s.onerror = reject;
-    document.head.appendChild(s);
-  });
+const scriptLoads = new Map();
+// 読み込みに失敗した部品は記録を消し、次に押したときに読み直す(以前は失敗したまま使おうとしていた)
+function loadScriptOnce(src) {
+  if (!scriptLoads.has(src)) {
+    scriptLoads.set(src, new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = src; s.onload = resolve;
+      s.onerror = () => { scriptLoads.delete(src); s.remove(); reject(new Error(`could not load ${src.split('/').pop()}`)); };
+      document.head.appendChild(s);
+    }));
+  }
+  return scriptLoads.get(src);
 }
 
 // 【2026年9月追加】A4分割PDFの改ページ位置を決めるためのヘルパー2つ。
@@ -4019,6 +4027,7 @@ async function generateIntegratedReport() {
     await hazardDataReady;
   }
   status.textContent = 'Computing hazard data…';
+  let step = 'loading report tools'; // 失敗したとき、どこで止まったかを表示する
   const lang = document.querySelector('input[name="reportLang"]:checked').value;
 
   try {
@@ -4034,20 +4043,28 @@ async function generateIntegratedReport() {
       if ((lat < -90 || lat > 90) && lon >= -90 && lon <= 90) [lat, lon] = [lon, lat];
       if (system === 'gcj02') { const c = gcj02ToWgs84(lat, lon); lat = c.lat; lon = c.lon; }
       else if (system === 'bd09') { const c = bd09ToWgs84(lat, lon); lat = c.lat; lon = c.lon; }
+      step = `calculating location ${results.length + 1}`;
       const data = await computeReportData(lat, lon, lang);
       results.push({ name: loc.name || `${lat.toFixed(4)}, ${lon.toFixed(4)}`, lat, lon, data });
     }
 
     if (results.length === 0) { status.textContent = 'No valid coordinates entered.'; btn.disabled = false; return; }
 
-    status.textContent = 'Rendering charts…';
-    await renderReportView(results, lang);
-
-    status.textContent = 'Building PDF…';
     const { jsPDF } = window.jspdf;
     const A4_W_MM = 210, A4_H_MM = 297;
     const HTML2CANVAS_SCALE = 2;
     let pdf = null;
+    const addPdfPage = (cv) => {
+      if (!pdf) pdf = new jsPDF({ unit: 'mm', format: [A4_W_MM, A4_H_MM] }); else pdf.addPage([A4_W_MM, A4_H_MM]);
+      // JPEGにする(PNGは変換中のメモリが大きく、地点数が多いとスマートフォンで失敗しやすい)
+      pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, A4_W_MM, A4_H_MM);
+      cv.width = cv.height = 0; // 画像用メモリをすぐ返す
+    };
+    const parts = results.length > 1 ? ['summary', ...results.keys()] : [0];
+    for (const part of parts) {
+    step = part === 'summary' ? 'summary page' : `location ${part + 1} of ${results.length}`;
+    status.textContent = `Building PDF: ${step}…`;
+    await renderReportView(results, lang, part);
     const pages = document.querySelectorAll('#reportView .rpt-page');
     let leadFrac = 1; // 直前の1枚目が紙の横幅に占める割合(2枚目の幅合わせに使う)
     for (let i = 0; i < pages.length; i++) {
@@ -4076,8 +4093,8 @@ async function generateIntegratedReport() {
         const k = Math.min(followPage ? leadFrac : 1, idealSliceHeightPx / canvas.height);
         if (!followPage) leadFrac = k;
         pctx.drawImage(canvas, 0, 0, canvas.width, canvas.height, (pg.width - canvas.width * k) / 2, 0, canvas.width * k, canvas.height * k);
-        if (!pdf) pdf = new jsPDF({ unit: 'mm', format: [A4_W_MM, A4_H_MM] }); else pdf.addPage([A4_W_MM, A4_H_MM]);
-        pdf.addImage(pg.toDataURL('image/png'), 'PNG', 0, 0, A4_W_MM, A4_H_MM);
+        addPdfPage(pg);
+        canvas.width = canvas.height = 0;
         continue;
       }
       let cursor = 0;
@@ -4094,16 +4111,14 @@ async function generateIntegratedReport() {
         sctx.fillRect(0, 0, slice.width, slice.height);
         sctx.drawImage(canvas, 0, cursor, canvas.width, sh, 0, 0, canvas.width, sh);
 
-        const imgData = slice.toDataURL('image/png');
-        if (!pdf) {
-          pdf = new jsPDF({ unit: 'mm', format: [A4_W_MM, A4_H_MM] });
-        } else {
-          pdf.addPage([A4_W_MM, A4_H_MM]);
-        }
-        pdf.addImage(imgData, 'PNG', 0, 0, A4_W_MM, A4_H_MM);
+        addPdfPage(slice);
         cursor = cut;
       }
+      canvas.width = canvas.height = 0;
     }
+    document.querySelectorAll('#reportView canvas').forEach(c => { if (window.Chart && Chart.getChart) Chart.getChart(c)?.destroy(); c.width = c.height = 0; });
+    }
+    step = 'saving the PDF';
     pdf.save(`hazard-report-${localDateString()}.pdf`);
 
     document.getElementById('reportView').innerHTML = '';
@@ -4111,12 +4126,23 @@ async function generateIntegratedReport() {
     btn.disabled = false;
   } catch (e) {
     console.error(e);
-    status.textContent = 'Failed to generate report. Please try again.';
+    const v = document.getElementById('reportView');
+    if (v) v.innerHTML = '';
+    status.textContent = `Failed to generate report at: ${step}. Please try again, or use fewer locations. (${e && e.message ? e.message : 'unknown error'})`;
     btn.disabled = false;
   }
 }
 
-async function renderReportView(results, lang) {
+// 【2027年1月】only を指定すると、その部分だけを描く('summary'=冒頭の一覧、数値=その番号の地点)。
+// 全地点の3D地形図を同時に作ると、スマートフォンの描画の上限(WebGLの同時利用数、画像用メモリ)を超え、
+// 複数地点のレポートが失敗していた。PDFは1地点ずつ描いて取り込み、すぐ片付ける。
+const RPT_DRAW_TIMEOUT_MS = 25000; // 図1つの待ち時間の上限。超えたら図なしで続ける(社内基準)
+function withTimeout(promise, ms) {
+  return Promise.race([promise, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+}
+
+async function renderReportView(results, lang, only) {
+  const shown = only === 'summary' ? [] : typeof only === 'number' ? [results[only]] : results;
   const T = RPT_I18N[lang] || RPT_I18N.en;
   let view = document.getElementById('reportView');
   if (!view) {
@@ -4240,7 +4266,7 @@ async function renderReportView(results, lang) {
 
   // --- 拠点が2件以上のときだけ、冒頭にポートフォリオ一覧ページを置く ---
   let summaryHtml = '';
-  if (results.length > 1) {
+  if (results.length > 1 && typeof only !== 'number') {
     // 総合評価は出さないため、入力順のまま各ハザードのスコアを並べる。
     const ranked = results.map((r, i) => ({ r, i }));
     const rows = ranked.map((x, n) => {
@@ -4278,7 +4304,7 @@ async function renderReportView(results, lang) {
     </div>`;
   }
 
-  view.innerHTML = summaryHtml + results.map((r, i) => `
+  view.innerHTML = summaryHtml + shown.map((r, i) => `
     <div class="rpt-page rpt-fit">
       ${rptHead()}
       ${isCoordName(r.name)
@@ -4396,10 +4422,10 @@ async function renderReportView(results, lang) {
     </div>
   `).join('');
 
-  await Promise.all(results.map((r, i) => new Promise((resolveLoc) => {
+  await Promise.all(shown.map((r, i) => new Promise((resolveLoc) => {
     const tasks = [];
     if (r.data.rainfallCurves) {
-      tasks.push(new Promise((resolveChart) => {
+      tasks.push(withTimeout(new Promise((resolveChart) => {
         const canvas = document.getElementById(`rptChart${i}`);
         const colors = CURVE_COLORS_RPT;
         new Chart(canvas, {
@@ -4419,7 +4445,7 @@ async function renderReportView(results, lang) {
             },
           },
         });
-      }));
+      }), RPT_DRAW_TIMEOUT_MS).catch(e => console.error('rainfall chart', e)));
     }
 
     // 標高地形: 中心+周囲8方向(実測9点)を3x3グリッドとしてプロット(補間はしない)
@@ -4437,7 +4463,7 @@ async function renderReportView(results, lang) {
     // 検索地点(中心=0,0)がどこかひと目でわかるよう、地表面より少し浮かせたマーカーを重ねる
     const centerMarkerZ = r.data.centerElev + zSpan * 0.12;
     tasks.push(
-      Plotly.newPlot(terrainDiv, [{
+      withTimeout(Plotly.newPlot(terrainDiv, [{
         z, x: axis, y: axis, type: 'surface', showscale: true,
         colorscale: [[0, '#185FA5'], [0.35, '#1D9E75'], [0.6, '#FAC775'], [0.8, '#D85A30'], [1, '#791F1F']],
         // 等高線を面に焼き込むと、数mしかない緩やかな起伏でも形が読み取れる
@@ -4466,14 +4492,22 @@ async function renderReportView(results, lang) {
       }, { displayModeBar: false, responsive: false })
         // html2canvas/印刷はWebGLキャンバスを正しく捕捉できないことがあるため、
         // Plotly自身の画像書き出しAPIで静止画に変換し、<img>に差し替えて確実にPDFへ焼き込む
-        .then(() => Plotly.toImage(terrainDiv, { format: 'png', width: terrainDiv.clientWidth * 2, height: 170 * 2 }))
+        .then(() => Plotly.toImage(terrainDiv, { format: 'png', width: terrainDiv.clientWidth * 2, height: 170 * 2 })), RPT_DRAW_TIMEOUT_MS)
         .then(dataUrl => {
           const img = document.createElement('img');
           img.src = dataUrl;
           img.style.width = '100%';
           img.style.height = '170px';
           img.style.display = 'block';
+          try { Plotly.purge(terrainDiv); } catch (e) { /* 片付けに失敗しても続ける */ } // 描画の枠を解放する
           terrainDiv.replaceWith(img);
+          return withTimeout(img.decode(), 5000).catch(() => {}); // 画像の準備ができてからPDFに取り込む
+        })
+        .catch(e => { // 地形図が描けなくても、レポート全体は止めない
+          console.error('terrain chart', e);
+          try { Plotly.purge(terrainDiv); } catch (e2) { /* 続ける */ }
+          terrainDiv.style.height = 'auto';
+          terrainDiv.innerHTML = `<div class="rpt-desc">${T.terrainFailed}</div>`;
         })
     );
 
