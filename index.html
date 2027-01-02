@@ -165,6 +165,7 @@
     letter-spacing: 1.8px; text-transform: uppercase; color: #2C5F31;
     padding-bottom: 5px; border-bottom: 1px solid #DCE7DD; margin-bottom: 9px;
   }
+  #reportView:lang(ja) *, #reportView:lang(zh) * { text-transform: none !important; } /* km が KM になるのを防ぐ */
   #reportView .rpt-desc { font-size: 9.5px; color: #5F7262; line-height: 1.65; margin-bottom: 10px; }
   #reportView .rpt-bar-wrap { position: relative; height: 7px; border-radius: 4px; margin: 12px 0 11px; }
   #reportView .rpt-bar-marker { position: absolute; top: -10px; transform: translateX(-50%); font-size: 9px; color: #2C5F31; }
@@ -214,6 +215,8 @@
   #reportView table.rpt-tbl td {
     padding: 9px 6px; border-bottom: 1px solid #E6EEE6; font-size: 11.5px; vertical-align: middle;
   }
+  #reportView table.rpt-eq th { padding-bottom: 4px; }
+  #reportView table.rpt-eq td { padding: 4px 6px; }
   #reportView table.rpt-tbl td.mono { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #33463A; }
   #reportView .rpt-pill {
     display: inline-block; font-family: 'JetBrains Mono', monospace; font-size: 9.5px;
@@ -909,7 +912,7 @@ const LAYERS = [
   { key: 'typhoonHazard', label: 'Typhoon Hazard', color: COLORS.typhoonHazard,
     note: 'Typhoon Hazard: created based on historical typhoon track and wind speed data. Reflects past activity, not a forecast.' },
   { key: 'earthquake', label: 'Earthquakes', color: COLORS.earthquake,
-    note: 'Earthquakes: historical M5.0+ events across China, based on USGS earthquake catalog data. Marker size scales with magnitude.' },
+    note: 'Earthquakes: historical M5.0+ events across China, based on USGS earthquake catalog data, with some events added, relocated or given a larger magnitude (Ms) from Chinese catalogues. Marker size scales with magnitude.' },
 ];
 
 // 地点検索で「評価バッジ+リスク凡例」を表示する4レイヤー(表示順: 水災・凍結・台風・地震)
@@ -927,7 +930,7 @@ function localDateString(d = new Date()) {
 // PDFレポートの両方に出す。
 const DATA_ATTRIBUTION = [
   ['Base map', '© OpenStreetMap contributors, © CARTO'],
-  ['Earthquakes', 'USGS Earthquake Catalog — U.S. Geological Survey'],
+  ['Earthquakes', 'USGS Earthquake Catalog — U.S. Geological Survey; some events added, relocated or given a larger magnitude (Ms) from Chinese catalogues'],
   ['Typhoons', 'IBTrACS — NOAA National Centers for Environmental Information / WMO'],
   ['Rainfall', 'CHIRPS — Climate Hazards Center, UC Santa Barbara'],
   ['Elevation', 'ALOS World 3D-30m (AW3D30) © JAXA — used under the AW3D30 Terms of Use'],
@@ -950,7 +953,7 @@ const METHODOLOGY = [
   { label: 'Typhoon Hazard', color: COLORS.typhoonHazard,
     desc: 'Source: IBTrACS historical typhoon track data. Wind at a point is estimated with a modified Rankine profile: maximum wind near the center, weakening to 34kt at the recorded 34kt radius (radius of maximum wind per Willoughby et al. 2006). Gusts, storm asymmetry and terrain are not reflected. Past activity, not a forecast.' },
   { label: 'Earthquakes', color: COLORS.earthquake,
-    desc: 'Source: USGS Earthquake Catalog, M5.0+ since 1900 (many smaller events before the 1970s are missing). For each event, seismic intensity at the point (China Seismic Intensity Scale, CSIS) is estimated with the regional attenuation relations behind GB 18306-2015, along the major axis; the highest is used. Score steps correspond to CSIS 6, 7, 8 and 9. Regional boundaries and the treatment of deep events are approximations. Not a substitute for the GB 18306 design values.' },
+    desc: 'Source: USGS Earthquake Catalog, M5.0+ since 1900 (many smaller events before the 1970s are missing), with some events added, relocated or given a larger magnitude (Ms) from Chinese catalogues. For each event, seismic intensity at the point (China Seismic Intensity Scale, CSIS) is estimated with the regional attenuation relations behind GB 18306-2015, along the major axis; the highest is used. Score steps correspond to CSIS 6, 7, 8 and 9. Regional boundaries and the treatment of deep events are approximations. Not a substitute for the GB 18306 design values.' },
   { label: 'Point Lookup', color: '#5C6675',
     desc: 'A point search (coordinates, or a long-press on the map) evaluates all four hazards at once and shows each hazard level separately (no combined rating — the hazards are different kinds of risk). Elevation is read for the point and its surroundings. The chips on the map only change which hazard is drawn on the map after a search: Select one or more hazard chips to draw them on the map around the point. Nothing is drawn before a search or until a chip is selected.' },
 ];
@@ -1294,6 +1297,139 @@ function useOldEarthquakePeriodText() {
   renderMethodology();
 }
 
+// ===== 地震データの補正(2027年1月) =====
+// data/earthquakes.geojson は毎日USGSから作り直される。補正はデータには書き込まず、読み込むたびにここで適用する。
+// そのため、USGSを取り直しても(--rebuildでも)補正は消えず、二重にも掛からない。
+// 1件ごとの根拠とURLは EARTHQUAKE_SOURCES.md に記録している。ここを変えるときは、同時に直すこと。
+// USGSのIDは後から変わることがあるため、発生時刻(UTC、前後30分)と位置(100km以内)で探す。
+
+// 位置の補正: [USGSの発生時刻, USGSの緯度, 経度, 正しい緯度, 経度, 地名]
+const EQ_CORRECTIONS = [
+  ['1914-08-04T22:41', 43.23, 91.62, 43.30, 93.10, 'Barkol, Xinjiang'],
+  ['1921-12-01T10:49', 31.08, 119.71, 33.70, 122.00, 'Yellow Sea, off Jiangsu'],
+];
+
+// 規模の置き換え: [USGSの発生時刻, USGSの緯度, 経度, 中国側の規模Ms]。減衰式が面波震級Msを前提とするため。
+// 対象は、中国側のほうが0.3以上大きいM6以上の地震。USGSのほうが大きいときは置き換えない。
+const EQ_MAGNITUDES = [
+  ['1902-08-22T03:00', 39.80, 76.20, 8.25], // 新疆アトゥシ(USGS 7.7)
+  ['1920-12-16T12:05', 36.36, 105.55, 8.5], // 寧夏 海原(USGS 7.94)
+  ['1923-03-24T12:40', 31.30, 100.75, 7.3], // 四川 炉霍(USGS 7)
+  ['1927-05-22T22:32', 37.67, 102.49, 8.0], // 甘粛 古浪(USGS 7.7)
+  ['1955-04-14T01:29', 29.96, 101.76, 7.5], // 四川 康定(USGS 7.09)
+  ['1959-06-27T19:11', 41.80, 79.92, 6.75], // 新疆 拝城(USGS 5.81)
+  ['1963-04-19T07:35', 35.61, 96.99, 7.0], // 青海 阿蘭湖(USGS 6.7)
+  ['1966-03-07T21:29', 37.31, 114.92, 6.8], // 河北 隆堯(邢台)(USGS 6.5)
+  ['1966-03-22T08:19', 37.58, 115.10, 7.2], // 河北 寧晋(邢台)(USGS 6.8)
+  ['1967-08-30T04:22', 31.62, 100.24, 6.8], // 四川 炉霍(USGS 6.4)
+  ['1969-07-18T05:24', 38.37, 119.52, 7.4], // 渤海(USGS 6.9)
+  ['1969-07-25T22:49', 21.75, 111.85, 6.4], // 広東 陽江(USGS 5.7)
+  ['1970-01-04T17:00', 24.16, 102.47, 7.7], // 雲南 通海(USGS 7.1)
+  ['1973-07-14T04:51', 35.18, 86.48, 7.3], // チベット 亦基台錯(USGS 6.9)
+  ['1974-05-10T19:25', 28.24, 104.02, 7.1], // 雲南 大関(昭通)(USGS 6.8)
+  ['1974-07-04T19:30', 45.14, 94.03, 7.1], // 新疆・モンゴル国境(USGS 6.7)
+  ['1975-02-04T11:36', 40.64, 122.58, 7.3], // 遼寧 海城(USGS 7)
+  ['1976-04-05T16:54', 40.22, 112.22, 6.2], // 内モンゴル ホリンゴル(USGS 5.5)
+  ['1976-05-29T12:23', 24.57, 98.95, 7.3], // 雲南 竜陵(USGS 6.9)
+  ['1976-05-29T14:00', 24.53, 98.71, 7.4], // 雲南 竜陵(USGS 7)
+  ['1976-07-27T19:42', 39.57, 117.98, 7.8], // 河北 唐山(USGS 7.5)
+  ['1976-08-16T14:06', 32.75, 104.16, 7.2], // 四川 松潘(USGS 6.9)
+  ['1976-08-23T03:30', 32.49, 104.18, 7.2], // 四川 松潘(USGS 6.7)
+  ['1976-09-22T20:07', 40.03, 106.33, 6.2], // 内モンゴル 磴口(USGS 5.7)
+  ['1976-11-15T13:53', 39.44, 117.69, 6.9], // 天津 寧河(USGS 6.3)
+  ['1976-12-13T06:36', 27.39, 101.06, 6.4], // 四川 塩源(USGS 5.9)
+  ['1977-05-12T11:17', 39.27, 117.71, 6.2], // 天津 寧河(USGS 5.8)
+  ['1979-03-15T12:52', 23.16, 101.14, 6.8], // 雲南 普洱(USGS 6.2)
+  ['1979-03-29T07:07', 32.15, 96.96, 6.2], // 青海 玉樹(USGS 5.8)
+  ['1979-07-09T10:57', 31.45, 119.24, 6.0], // 江蘇 溧陽(USGS 5.5)
+  ['1985-04-18T05:52', 25.93, 102.87, 6.3], // 雲南 禄勧(USGS 5.8)
+  ['1985-08-23T12:41', 39.43, 75.22, 7.4], // 新疆 烏恰(USGS 7)
+  ['1988-11-05T02:14', 34.35, 91.88, 6.8], // 青海 唐古拉(USGS 6.2)
+  ['1989-04-25T02:13', 30.05, 99.42, 6.6], // 四川 巴塘(USGS 6.1)
+  ['1989-09-22T02:25', 31.58, 102.43, 6.6], // 四川 小金(USGS 6.1)
+  ['1989-10-18T17:01', 39.98, 113.99, 6.1], // 山西 大同(USGS 5.6)
+  ['1990-04-26T09:37', 35.99, 100.25, 6.9], // 青海 共和(USGS 6.5)
+  ['1990-06-14T12:47', 47.87, 85.08, 7.2], // 新疆 斎桑泊(USGS 6.6)
+  ['1990-10-20T08:07', 37.09, 103.78, 6.2], // 甘粛 天祝(USGS 5.7)
+  ['1995-07-11T21:46', 21.97, 99.20, 7.3], // 雲南 孟連(USGS 6.8)
+  ['1996-02-03T11:14', 27.29, 100.28, 7.0], // 雲南 麗江(USGS 6.6)
+  ['1996-03-19T15:00', 39.99, 76.70, 6.8], // 新疆 伽師(USGS 6.3)
+  ['1996-05-03T03:32', 40.77, 109.66, 6.4], // 内モンゴル 包頭(USGS 6)
+  ['1997-01-21T01:48', 39.47, 77.00, 6.4], // 新疆 伽師(USGS 5.9)
+  ['1997-04-11T05:34', 39.53, 76.94, 6.6], // 新疆 伽師(USGS 6.2)
+  ['1998-01-10T03:50', 41.08, 114.50, 6.2], // 河北 張北(USGS 5.7)
+  ['1998-05-28T21:11', 37.39, 78.84, 6.2], // 新疆 皮山(USGS 5.6)
+  ['1998-11-19T11:38', 27.31, 101.03, 6.2], // 雲南 寧蒗(USGS 5.6)
+  ['2000-01-14T23:37', 25.61, 101.06, 6.5], // 雲南 姚安(USGS 5.9)
+  ['2000-09-12T00:27', 35.39, 99.34, 6.7], // 青海 興海(USGS 6.1)
+  ['2001-10-27T05:35', 26.32, 100.65, 6.0], // 雲南 永勝(USGS 5.6)
+  ['2001-11-14T09:26', 35.95, 90.54, 8.1], // 青海 崑崙山口西(USGS 7.8)
+  ['2003-02-24T02:03', 39.61, 77.23, 6.8], // 新疆 伽師(USGS 6.3)
+  ['2003-10-25T12:47', 38.38, 100.97, 6.1], // 甘粛 民楽・山丹(USGS 5.8)
+  ['2004-07-11T23:08', 30.69, 83.67, 6.7], // チベット 仲巴(USGS 6.2)
+  ['2007-06-02T21:34', 23.03, 101.05, 6.4], // 雲南 寧洱(USGS 6.1)
+  ['2009-07-09T11:19', 25.63, 101.09, 6.0], // 雲南 姚安(USGS 5.7)
+  ['2013-04-20T00:02', 30.31, 102.89, 7.0], // 四川 芦山(USGS 6.6)
+  ['2014-08-03T08:30', 27.19, 103.41, 6.5], // 雲南 魯甸(USGS 6.2)
+  ['2014-10-07T13:49', 23.38, 100.47, 6.6], // 雲南 景谷(USGS 6.1)
+  ['2014-11-22T08:55', 30.34, 101.74, 6.3], // 四川 康定(USGS 5.9)
+  ['2016-01-20T17:13', 37.67, 101.64, 6.4], // 青海 門源(USGS 5.9)
+  ['2017-08-08T13:19', 33.19, 103.86, 7.0], // 四川 九寨溝(USGS 6.5)
+  ['2021-05-21T13:48', 25.73, 100.01, 6.4], // 雲南 漾濞(USGS 6.1)
+  ['2022-01-07T17:45', 37.83, 101.29, 6.9], // 青海 門源(USGS 6.6)
+  ['2023-12-18T15:59', 35.74, 102.81, 6.2], // 甘粛 積石山(USGS 5.9)
+];
+
+// 追加: USGSのデータに無く、中国側の目録にある地震。位置と規模は中国側の値(規模はMs)。
+// USGSが後から同じ地震を収録したときは、二重にならないよう追加しない(前後2日・200km以内で判定)。
+const EQ_ADDITIONS = [
+  ['1911-02-06', 29.70, 116.00, 5.0, 'Jiujiang, Jiangxi'],
+  ['1911-05-15', 22.50, 115.00, 6.0, 'Off Haifeng, Guangdong'],
+  ['1917-05-28', 39.70, 124.00, 6.1, 'Yalu River mouth, Liaoning'],
+  ['1922-09-29', 39.20, 120.50, 6.5, 'Bohai Sea'],
+  ['1936-04-01', 22.50, 109.44, 6.75, 'Lingshan, Guangxi'],
+  ['1939-01-08', 37.10, 121.60, 5.5, 'South of Weihai, Shandong'],
+  ['1941-09-21', 25.15, 115.60, 5.75, 'Xunwu, Jiangxi'],
+  ['1958-09-25', 22.60, 109.50, 5.75, 'Lingshan, Guangxi'],
+  ['1959-10-06', 40.00, 106.10, 5.0, 'Dengkou, Inner Mongolia'],
+  ['1962-04-23', 23.60, 106.10, 5.5, 'Baise, Guangxi'],
+];
+function findEarthquake(features, utc, lat, lon) {
+  const time = Date.parse(utc + ':00Z');
+  return features
+    .filter(f => Math.abs((f.properties?.time ?? Infinity) - time) < 30 * 60000 &&
+      haversineKm(lat, lon, f.geometry.coordinates[1], f.geometry.coordinates[0]) < 100)
+    .sort((a, b) => b.properties.mag - a.properties.mag)[0];
+}
+function applyEarthquakeCorrections(geojson) {
+  const features = geojson.features, missing = [];
+  // 規模を先に直す(位置の補正で、探すための座標が変わらないようにする)
+  EQ_MAGNITUDES.forEach(([utc, lat, lon, ms]) => {
+    const f = findEarthquake(features, utc, lat, lon);
+    if (!f) { missing.push(utc); return; }
+    if (f.properties.mag >= ms) return;
+    f.properties.usgs_mag = f.properties.mag;
+    f.properties.mag = ms;
+  });
+  EQ_CORRECTIONS.forEach(([utc, lat, lon, newLat, newLon, place]) => {
+    const f = findEarthquake(features, utc, lat, lon);
+    if (!f) { missing.push(utc); return; }
+    f.geometry.coordinates = [newLon, newLat];
+    f.properties.place = place + ' (location corrected from Chinese catalogue)';
+  });
+  // 1976年9月からの旧データには足さない(期間の表示と合わなくなるため)
+  if (!geojson.metadata?.catalog_start) return;
+  if (missing.length) console.warn('地震の補正の対象が見つかりません(USGS側の変更の可能性):', missing);
+  EQ_ADDITIONS.forEach(([date, lat, lon, mag, place]) => {
+    const time = Date.parse(date + 'T04:00:00Z');
+    const exists = geojson.features.some(f => Math.abs((f.properties?.time ?? Infinity) - time) < 2 * 86400000 &&
+      haversineKm(lat, lon, f.geometry.coordinates[1], f.geometry.coordinates[0]) < 200);
+    if (exists) return;
+    geojson.features.push({ type: 'Feature', id: 'cn' + date, geometry: { type: 'Point', coordinates: [lon, lat] },
+      properties: { mag, place: place + ' (Chinese catalogue)', time, depth_km: null } });
+  });
+}
+
 async function loadEarthquakes() {
   document.getElementById('statusLabel').textContent = 'Fetching earthquakes…';
 
@@ -1301,6 +1437,7 @@ async function loadEarthquakes() {
   const geojson = await fetchGeojsonSafe('data/earthquakes.geojson');
 
   if (geojson) {
+    applyEarthquakeCorrections(geojson);
     earthquakeGeojsonCache = geojson;
     if (!geojson.metadata?.catalog_start) useOldEarthquakePeriodText();
     let count = 0;
@@ -1324,6 +1461,7 @@ async function loadEarthquakes() {
       const date = p.time ? new Date(p.time).toLocaleDateString('en-US') : '';
       marker.bindPopup(`<div class="popup-title">M${mag.toFixed(1)} Earthquake</div>
         <div class="popup-row">${escapeHtml(p.place)}</div>
+        ${p.usgs_mag ? `<div class="popup-row">Ms from Chinese catalogue (USGS: M${p.usgs_mag.toFixed(1)})</div>` : ''}
         <div class="popup-row">${date}</div>`);
       marker.addTo(layerGroups.earthquake);
       count++;
@@ -2036,7 +2174,7 @@ const RAIN_SMOOTH_EPS = 0.35;
 function smoothedGumbelAt(lat, lon) {
   if (!rainfallGeojsonCacheGlobal) return null;
   const tryRadius = (R) => {
-    let numMu = 0, numBeta = 0, den = 0;
+    let numMu = 0, numBeta = 0, den = 0, years = Infinity;
     const span = Math.ceil(R);
     const cosLat = Math.cos(lat * Math.PI / 180);
     for (let dLat = -span; dLat <= span; dLat++) {
@@ -2051,9 +2189,10 @@ function smoothedGumbelAt(lat, lon) {
         numMu += w * p.gumbel_mu;
         numBeta += w * p.gumbel_beta;
         den += w;
+        if (typeof p.years_used === 'number') years = Math.min(years, p.years_used);
       }
     }
-    return den > 0 ? { mu: numMu / den, beta: numBeta / den } : null;
+    return den > 0 ? { mu: numMu / den, beta: numBeta / den, yearsUsed: Number.isFinite(years) ? years : null } : null;
   };
   return tryRadius(RAIN_SMOOTH_R1) || tryRadius(RAIN_SMOOTH_R2);
 }
@@ -2698,6 +2837,151 @@ function earthquakeRiskInfo(lat, lon) {
   return { tier, ratio, intensity: best.intensity, mag: best.mag, dist: best.dist, color: EARTHQUAKE_TIER_COLORS[tier],
     valueLabel: `M${best.mag.toFixed(1)}, ${Math.round(best.dist)}km, CSIS ~${best.intensity.toFixed(1)}` };
 }
+// 【2027年1月】レポートに載せる「評価の根拠になった地震」。推定烈度の大きい順に n 件。
+// 本震と余震が並ぶのを避けるため、より強い地震から150km以内・1年以内のものは省く。
+// 1件目は earthquakeRiskInfo の採用した地震と同じで、点数はこの1件で決まる。
+function earthquakeTopEvents(lat, lon, n = 3) {
+  if (!earthquakeGeojsonCache) return [];
+  const all = [];
+  earthquakeGeojsonCache.features.forEach(f => {
+    const [flon, flat] = f.geometry.coordinates;
+    const mag = f.properties?.mag;
+    if (typeof mag !== 'number') return;
+    const z = earthquakeZone(flat, flon);
+    if (!degBboxFilter(lat, lon, flat, flon, Math.pow(10, (z.A + z.B * mag - 3) / -z.C))) return;
+    const dist = haversineKm(lat, lon, flat, flon);
+    const intensity = estimatedIntensity(mag, dist, f.properties?.depth_km, z);
+    if (intensity >= 3) all.push({ mag, dist, intensity, lat: flat, lon: flon, time: f.properties.time, bearing: bearingDeg(lat, lon, flat, flon) });
+  });
+  all.sort((a, b) => b.intensity - a.intensity);
+  const top = [];
+  for (const e of all) {
+    if (top.length >= n) break;
+    if (top.some(t => Math.abs(t.time - e.time) < 365 * 86400000 && haversineKm(t.lat, t.lon, e.lat, e.lon) < 150)) continue;
+    top.push(e);
+  }
+  return top;
+}
+// レポートに出す震源の名称(発生時刻UTC|日本語|中国語|英語)。主要都市の上位に入る地震だけ。
+// 点数には影響しない。ここに無い地震は、レポートに震央の緯度経度を表示する。
+const EQ_NAMES = `
+1902-08-22T03:00|新疆 アトゥシ|新疆阿图什|Artux, Xinjiang
+1906-12-22T18:21|新疆 マナス|新疆玛纳斯|Manas, Xinjiang
+1907-01-10T05:41|山東 莱州|山东莱州|Laizhou, Shandong
+1910-01-08T14:49|黄海|黄海|Yellow Sea
+1910-04-12T00:22|台湾 北東沖|台湾东北海域|Off NE Taiwan
+1911-02-06T04:00|江西 九江|江西九江|Jiujiang, Jiangxi
+1911-05-15T04:00|広東 海豊沖|广东海丰近海|Off Haifeng, Guangdong
+1911-06-15T14:25|日本 奄美大島近海|日本奄美大岛近海|Near Amami Oshima, Japan
+1913-12-21T15:37|雲南 峨山|云南峨山|Eshan, Yunnan
+1914-08-04T22:41|新疆 バルクル|新疆巴里坤|Barkol, Xinjiang
+1917-01-24T00:48|安徽 霍山|安徽霍山|Huoshan, Anhui
+1917-02-22T02:12|湖北 黄梅付近|湖北黄梅附近|Near Huangmei, Hubei
+1917-05-28T04:00|遼寧 鴨緑江口|辽宁鸭绿江口|Yalu River mouth, Liaoning
+1918-02-13T06:07|広東 南澳付近|广东南澳附近|Near Nan'ao, Guangdong
+1919-07-24T02:03|新疆 カシュガル付近|新疆喀什附近|Near Kashgar, Xinjiang
+1920-06-05T04:21|台湾 花蓮沖|台湾花莲近海|Off Hualien, Taiwan
+1920-12-16T12:05|寧夏 海原|宁夏海原|Haiyuan, Ningxia
+1921-12-01T10:49|黄海南部|南黄海|Southern Yellow Sea
+1922-09-01T19:16|台湾 宜蘭沖|台湾宜兰近海|Off Yilan, Taiwan
+1922-09-29T04:00|渤海|渤海|Bohai Sea
+1925-03-16T14:42|雲南 大理|云南大理|Dali, Yunnan
+1927-02-03T03:53|黄海南部|南黄海|Southern Yellow Sea
+1927-03-14T17:37|雲南 昆明の北|云南昆明以北|North of Kunming, Yunnan
+1927-05-22T22:32|甘粛 古浪|甘肃古浪|Gulang, Gansu
+1929-01-13T18:44|内モンゴル フフホト付近|内蒙古呼和浩特附近|Near Hohhot, Inner Mongolia
+1931-09-21T10:27|海南 文昌沖|海南文昌以东海域|Off Wenchang, Hainan
+1932-04-06T09:11|湖北 麻城|湖北麻城|Macheng, Hubei
+1932-08-22T11:12|黄海|黄海|Yellow Sea
+1932-12-25T02:04|甘粛 昌馬|甘肃昌马|Changma, Gansu
+1933-08-25T07:50|四川 茂県畳渓|四川茂县叠溪|Diexi, Sichuan
+1934-01-20T17:56|内モンゴル 五原付近|内蒙古五原附近|Near Wuyuan, Inner Mongolia
+1936-02-07T08:56|甘粛 康楽付近|甘肃康乐附近|Near Kangle, Gansu
+1936-04-01T04:00|広西 霊山|广西灵山|Lingshan, Guangxi
+1936-08-01T06:24|甘粛 天水の南|甘肃天水以南|South of Tianshui, Gansu
+1937-07-31T20:35|山東 菏沢|山东菏泽|Heze, Shandong
+1937-08-15T11:36|チベット ラサ付近|西藏拉萨附近|Near Lhasa, Xizang
+1939-01-08T04:00|山東 威海の南|山东威海以南|South of Weihai, Shandong
+1940-08-05T09:55|遼寧 営口の南|辽宁营口以南|South of Yingkou, Liaoning
+1941-05-05T15:18|黒竜江 綏化付近|黑龙江绥化附近|Near Suihua, Heilongjiang
+1941-09-21T04:00|江西 尋烏|江西寻乌|Xunwu, Jiangxi
+1944-12-19T14:09|遼寧 鴨緑江口|辽宁鸭绿江口|Yalu River mouth, Liaoning
+1945-09-23T15:34|河北 灤県付近|河北滦县附近|Near Luanxian, Hebei
+1945-10-02T00:37|遼寧 大連の東沖|辽宁大连以东海域|East of Dalian, Liaoning
+1948-05-23T09:13|山東 威海沖|山东威海近海|Off Weihai, Shandong
+1948-05-29T14:02|山東 定陶付近|山东定陶附近|Near Dingtao, Shandong
+1951-11-24T18:50|台湾 東部|台湾东部|Eastern Taiwan
+1952-08-17T16:02|チベット 当雄付近|西藏当雄附近|Near Damxung, Xizang
+1952-10-08T14:24|山西 原平付近|山西原平附近|Near Yuanping, Shanxi
+1958-09-25T04:00|広西 霊山|广西灵山|Lingshan, Guangxi
+1960-04-13T07:57|吉林 楡樹付近|吉林榆树附近|Near Yushu, Jilin
+1962-03-18T20:18|広東 河源|广东河源|Heyuan, Guangdong
+1962-12-17T17:25|寧夏 銀川の南|宁夏银川以南|South of Yinchuan, Ningxia
+1965-11-13T04:33|新疆 ウルムチ|新疆乌鲁木齐|Urumqi, Xinjiang
+1966-03-07T21:29|河北 邢台(隆堯)|河北邢台(隆尧)|Xingtai (Longyao), Hebei
+1966-03-22T08:19|河北 邢台(寧晋)|河北邢台(宁晋)|Xingtai (Ningjin), Hebei
+1966-10-02T02:25|吉林 長春の南西|吉林长春西南|SW of Changchun, Jilin
+1967-01-24T14:45|四川 成都の南東|四川成都东南|SE of Chengdu, Sichuan
+1967-03-27T08:58|河北 河間|河北河间|Hejian, Hebei
+1967-12-02T20:05|河北 辛集付近|河北辛集附近|Near Xinji, Hebei
+1968-12-22T09:06|青海 西寧の南|青海西宁以南|South of Xining, Qinghai
+1969-07-18T05:24|渤海|渤海|Bohai Sea
+1969-07-25T22:49|広東 陽江|广东阳江|Yangjiang, Guangdong
+1970-01-04T17:00|雲南 通海|云南通海|Tonghai, Yunnan
+1971-12-30T10:47|上海の東沖|上海以东海域|East of Shanghai
+1974-04-22T00:29|江蘇 溧陽|江苏溧阳|Liyang, Jiangsu
+1974-05-10T19:25|雲南 大関|云南大关|Daguan, Yunnan
+1975-02-04T11:36|遼寧 海城|辽宁海城|Haicheng, Liaoning
+1976-04-05T16:54|内モンゴル ホリンゴル|内蒙古和林格尔|Horinger, Inner Mongolia
+1976-07-27T19:42|河北 唐山|河北唐山|Tangshan, Hebei
+1976-08-16T14:06|四川 松潘・平武|四川松潘-平武|Songpan-Pingwu, Sichuan
+1976-08-23T03:30|四川 松潘・平武|四川松潘-平武|Songpan-Pingwu, Sichuan
+1976-11-15T13:53|天津 寧河|天津宁河|Ninghe, Tianjin
+1977-10-19T02:44|広西 平果付近|广西平果附近|Near Pingguo, Guangxi
+1978-05-18T12:33|遼寧 大石橋付近|辽宁大石桥附近|Near Dashiqiao, Liaoning
+1979-07-09T10:57|江蘇 溧陽|江苏溧阳|Liyang, Jiangsu
+1984-05-21T15:38|黄海南部|南黄海|Southern Yellow Sea
+1985-08-23T12:41|新疆 ウチャ|新疆乌恰|Wuqia, Xinjiang
+1989-10-18T17:01|山西 大同|山西大同|Datong, Shanxi
+1989-11-20T03:21|重慶 渝北付近|重庆渝北附近|Near Yubei, Chongqing
+1990-02-09T17:57|江蘇 常熟付近|江苏常熟附近|Near Changshu, Jiangsu
+1996-02-03T11:14|雲南 麗江|云南丽江|Lijiang, Yunnan
+1996-05-03T03:32|内モンゴル 包頭|内蒙古包头|Baotou, Inner Mongolia
+1998-01-10T03:50|河北 張北|河北张北|Zhangbei, Hebei
+1999-09-20T17:47|台湾 集集|台湾集集|Chi-Chi, Taiwan
+2000-01-14T23:37|雲南 姚安|云南姚安|Yao'an, Yunnan
+2005-11-26T00:49|江西 九江|江西九江|Jiujiang, Jiangxi
+2008-05-12T06:28|四川 汶川|四川汶川|Wenchuan, Sichuan
+2008-10-06T08:30|チベット 当雄|西藏当雄|Damxung, Xizang
+2013-04-20T00:02|四川 芦山|四川芦山|Lushan, Sichuan
+2013-08-30T05:27|新疆 ウルムチ|新疆乌鲁木齐|Urumqi, Xinjiang
+2014-08-03T08:30|雲南 魯甸|云南鲁甸|Ludian, Yunnan
+2017-08-08T13:19|四川 九寨溝|四川九寨沟|Jiuzhaigou, Sichuan
+2021-05-21T13:48|雲南 漾濞|云南漾濞|Yangbi, Yunnan
+2022-09-05T04:52|四川 瀘定|四川泸定|Luding, Sichuan
+2023-12-18T15:59|甘粛 積石山|甘肃积石山|Jishishan, Gansu
+`.trim().split('\n').map(l => { const [utc, ja, zh, en] = l.split('|'); return { time: Date.parse(utc + ':00Z'), ja, zh, en }; });
+function earthquakeName(e, lang) {
+  const hit = EQ_NAMES.find(x => Math.abs(x.time - e.time) < 5 * 60000);
+  return hit ? hit[lang] : `${e.lat.toFixed(2)}°N ${e.lon.toFixed(2)}°E`;
+}
+const EQ_TABLE_I18N = {
+  en: { title: 'EARTHQUAKES BEHIND THIS SCORE', cols: ['Date', 'Epicenter', 'Magnitude', 'From this site', 'Est. intensity'], dirs: ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'],
+    note: 'Top events by estimated intensity at this site. The first one sets the score (0.00 at intensity 5 or below). Aftershocks are omitted. Intensities are calculated estimates, not surveyed values. Dates are in China time.' },
+  ja: { title: '評価の根拠になった地震', cols: ['発生日', '震央', '規模', 'この地点から', '推定烈度'], dirs: ['北', '北東', '東', '南東', '南', '南西', '西', '北西'],
+    note: 'この地点の推定烈度が大きい順。点数は1件目で決まる(5度以下は0.00)。余震など、近い場所で1年以内に起きた地震は省略。烈度は計算による推定で、調査による実際の値ではない。発生日は中国時間。' },
+  zh: { title: '作为评估依据的地震', cols: ['发生日期', '震中', '震级', '相对本地点', '推定烈度'], dirs: ['北', '东北', '东', '东南', '南', '西南', '西', '西北'],
+    note: '按本地点推定烈度从高到低排列,分值由第一条决定(5度及以下为0.00)。省略余震等一年内在附近发生的地震。烈度为计算推定值,并非实际调查值。日期为北京时间。' },
+};
+function rptEarthquakeTable(events, lang) {
+  if (!events || !events.length) return '';
+  const E = EQ_TABLE_I18N[lang];
+  const date = t => new Date(t + 8 * 3600000).toISOString().slice(0, 10);
+  return `<div class="rpt-h" style="font-size:9.5px;margin-top:12px;">${E.title}</div>
+    <table class="rpt-tbl rpt-eq"><thead><tr>${E.cols.map((c, i) => `<th${i > 1 ? ' class="num"' : ''}>${c}</th>`).join('')}</tr></thead><tbody>${
+    events.map(e => `<tr><td class="mono">${date(e.time)}</td><td>${escapeHtml(earthquakeName(e, lang))}</td><td class="mono num">M${e.mag.toFixed(1)}</td><td class="num">${E.dirs[Math.round(((e.bearing % 360) + 360) % 360 / 45) % 8]} ${Math.round(e.dist)}km</td><td class="mono num">${e.intensity.toFixed(1)}</td></tr>`).join('')
+    }</tbody></table><div class="rpt-desc" style="margin-top:4px;">${E.note}</div>`;
+}
 function earthquakeTileColor(lat, lon) {
   const info = earthquakeRiskInfo(lat, lon);
   return info ? info.color : null;
@@ -2992,19 +3276,12 @@ const CURVE_COLORS_RPT = ['#378ADD', '#1D9E75', '#EF9F27', '#D85A30'];
 // 【2026年9月改訂】地点検索用のrainfallSelectedWarmingと、全国ヒートマップ用の
 // mapRainfallWarmingが別々に存在し、見た目の同じラジオボタンが2箇所に重複表示され
 // 混乱を招いていた。1つの状態(mapRainfallWarming)に統合し、切替は地図側のみで行う。
+// 【2027年1月修正】以前は最寄りの1格子だけを見ており、スコアに使う補間値(smoothedGumbelAt)と
+// 表示の雨量が食い違っていた。最寄りが海上の格子だと、スコアはあるのに雨量が表示されなかった。
 function rainfallReturnPeriodInfo(lat, lon) {
-  if (!rainfallGeojsonCacheGlobal) return null;
-  let nearest = null, nearestDist = Infinity;
-  rainfallGeojsonCacheGlobal.features.forEach(f => {
-    const [flon, flat] = f.geometry.coordinates;
-    if (!degBboxFilter(lat, lon, flat, flon, 150)) return;
-    const d = haversineKm(lat, lon, flat, flon);
-    if (d < nearestDist) { nearestDist = d; nearest = f.properties || {}; }
-  });
-  if (!nearest || typeof nearest.gumbel_mu !== 'number' || typeof nearest.gumbel_beta !== 'number') {
-    return null; // 旧形式データ(Gumbelパラメータ未生成)の場合は表示しない
-  }
-  const { gumbel_mu: mu, gumbel_beta: beta, years_used: yearsUsed } = nearest;
+  const g = smoothedGumbelAt(lat, lon);
+  if (!g) return null;
+  const { mu, beta, yearsUsed } = g;
   // 選択中の昇温シナリオに応じた気候変動係数(0℃なら1.0=観測ベースのまま)
   const ccFactor = 1 + (RAINFALL_CC_PCT_PER_DEG / 100) * mapRainfallWarming;
   const results = RAINFALL_RETURN_PERIODS_YR.map(T => {
@@ -3433,19 +3710,19 @@ let reportLocAutoFilled = false; // Location 1が検索地点からの自動入�
 // rptWaterMechChips)で表現するため、説明文からは詳細を割愛している。
 const HAZARD_DESCRIPTIONS_I18N = {
   en: {
-    earthquake: 'USGS catalog, M5.0+, 1900 to present. Shaking at the site (China Seismic Intensity Scale, CSIS) is estimated for each event with the GB 18306-2015 attenuation relations; the strongest is shown.',
+    earthquake: 'USGS catalog with corrections from Chinese catalogues (e.g. magnitudes of large events), M5.0+, 1900 to present. Shaking at the site (China Seismic Intensity Scale, CSIS) is estimated for each event with the GB 18306-2015 attenuation relations; the strongest is shown.',
     typhoon: 'IBTrACS best-track data. The strongest estimated wind at this point, weakening with distance from the storm center, is shown with its JMA class.',
     water: 'Highest of three mechanisms is shown:',
     freeze: 'Source: NASA POWER daily climate data, Jul 2005 – Jun 2025 (20 winter seasons), combined with CMA cold-wave classes.',
   },
   ja: {
-    earthquake: 'USGS地震カタログ(M5.0以上、1900年〜)。GB 18306-2015の減衰式で、各地震によるこの地点の揺れ(中国地震烈度、CSIS)を推定し、最大値を表示。',
+    earthquake: 'USGS地震カタログ(M5.0以上、1900年〜)を、中国の地震目録で一部補正(大きな地震の規模など)。GB 18306-2015の減衰式で、各地震によるこの地点の揺れ(中国地震烈度、CSIS)を推定し、最大値を表示。',
     typhoon: 'IBTrACSのベストトラックデータ。中心から離れるほど弱まる風速分布で、この地点の風速を推定し、最大値をJMA階級とともに表示。',
     water: '3つの機構のうち最も深刻な値を表示:',
     freeze: '出典:NASA POWER日次気候データ(2005年7月〜2025年6月、20シーズン)、中国気象局の寒潮階級を併用。',
   },
   zh: {
-    earthquake: '基于USGS地震目录(M5.0以上,1900年至今)。采用GB 18306-2015的衰减关系推定各次地震在本地点的烈度(CSIS),显示最大值。',
+    earthquake: '基于USGS地震目录(M5.0以上,1900年至今),部分地震依据中国地震目录补充或订正(如大地震的震级)。采用GB 18306-2015的衰减关系推定各次地震在本地点的烈度(CSIS),显示最大值。',
     typhoon: '基于IBTrACS最佳路径数据。按风速随距中心距离衰减的分布推定本地点风速,显示最大值及其级别。',
     water: '显示三种机制中最严重的数值:',
     freeze: '数据来源:NASA POWER逐日气候数据(2005年7月至2025年6月,共20个冬季),并结合中国气象局寒潮等级。',
@@ -3597,19 +3874,9 @@ function renderReportLocList() {
   });
 }
 
-// 降雨のGumbelパラメータ(mu, beta)を最寄り地点から取得(rainfallReturnPeriodInfoと同じ検索ロジックだが、
-// グローバルなrainfallSelectedWarmingに依存せず、4シナリオ分を一度に計算するために分離)
+// 降雨のGumbelパラメータ。スコアの計算と同じ補間値を使い、表・グラフとスコアを一致させる
 function rainfallGumbelParamsAt(lat, lon) {
-  if (!rainfallGeojsonCacheGlobal) return null;
-  let nearest = null, nearestDist = Infinity;
-  rainfallGeojsonCacheGlobal.features.forEach(f => {
-    const [flon, flat] = f.geometry.coordinates;
-    if (!degBboxFilter(lat, lon, flat, flon, 150)) return;
-    const d = haversineKm(lat, lon, flat, flon);
-    if (d < nearestDist) { nearestDist = d; nearest = f.properties || {}; }
-  });
-  if (!nearest || typeof nearest.gumbel_mu !== 'number' || typeof nearest.gumbel_beta !== 'number') return null;
-  return { mu: nearest.gumbel_mu, beta: nearest.gumbel_beta, yearsUsed: nearest.years_used };
+  return smoothedGumbelAt(lat, lon);
 }
 
 const TIER_LABELS_RPT = ['Low', 'Moderate', 'High', 'Severe', 'Extreme'];
@@ -3658,12 +3925,13 @@ const RPT_I18N = {
     dominantMech: (name) => `Dominant mechanism: <b>${name}</b>.`,
     scCurrent: 'Current', scNote: 'Score under each climate scenario (reference only — headline score always uses Current rainfall).',
     rainfallTitle: 'Rainfall intensity',
-    rainfallBody: (yrs) => `Average annual maximum 24h rainfall; return periods are estimated statistically from the annual maxima.${yrs && yrs < 50 ? ` The 50- and 100-year figures extrapolate beyond the ${yrs}-year record.` : ''}`,
-    observedLbl: (yrs) => `Observed (${yrs || '—'}yr avg)`, yearLbl: (T) => `${T}-year`,
+    rainfallBody: (yrs) => `24-hour rainfall interpolated from satellite-based data on a roughly 100 km grid; local downpours can be heavier. The score uses the 10-year value.${yrs && yrs < 50 ? ` The 50- and 100-year figures extrapolate beyond the ${yrs}-year record.` : ''}`,
+    observedLbl: (yrs) => `Annual max (${yrs || '—'}yr avg)`, yearLbl: (T) => `${T}-year`,
     cmaNote: 'For reference: CMA classifies 50mm+ as rainstorm, 100mm+ as heavy rainstorm, 250mm+ as extreme rainstorm.',
     terrainTitle: 'Terrain around the site (approx. 1.05km)',
+    dashNote: '— : no score, because no impact is on record or data was not available. See the detailed page.',
     terrainFailed: 'The terrain chart could not be drawn on this device. The score is not affected.',
-    terrainNoData: 'Elevation data is not available for this site, so the terrain chart is omitted.',
+    terrainNoData: 'Elevation data is not available for this site, so the terrain chart is omitted. Check that the coordinates are correct and not at sea or outside China.',
     terrainBody: 'Terrain sampled from 150m elevation tiles around the site. Vertical scale exaggerated for visibility.',
     elevation: 'Elevation', terrainNoteSuffix: 'considering the surrounding ~1.05km (roughly 450m in each direction from the site) — factored into the score above.',
     portfolioTitle: 'Portfolio summary', portfolioSub: (n) => `${n} locations, with each hazard scored separately. Detailed pages follow in the same order as entered.`,
@@ -3698,19 +3966,20 @@ const RPT_I18N = {
     dominantMech: (name) => `主な原因:<b>${name}</b>。`,
     scCurrent: '現在', scNote: '気候シナリオ別のスコア(参考値 — 見出しスコアは常に現在の降雨を使用)。',
     rainfallTitle: '降雨強度',
-    rainfallBody: (yrs) => `年間最大24時間降水量の平均値。年最大値から統計的に再現期間を推定。${yrs && yrs < 50 ? `50年・100年の値は${yrs}年の記録を超える外挿。` : ''}`,
-    observedLbl: (yrs) => `観測値(${yrs || '—'}年平均)`, yearLbl: (T) => `${T}年確率`,
+    rainfallBody: (yrs) => `約100km間隔の衛星降雨データから補間した24時間雨量。局地的な豪雨はこれより強いことがあります。スコアには10年確率の値を使用。${yrs && yrs < 50 ? `50年・100年の値は${yrs}年の記録を超える外挿。` : ''}`,
+    observedLbl: (yrs) => `年最大の平均(${yrs || '—'}年)`, yearLbl: (T) => `${T}年確率`,
     cmaNote: '参考:中国気象局は50mm以上を暴雨、100mm以上を大暴雨、250mm以上を特大暴雨と分類。',
     terrainTitle: '敷地周辺の地形(約1.05km)',
+    dashNote: '「—」は点数なし(影響の記録がない、またはデータがない)。理由は各拠点のページに記載。',
     terrainFailed: 'この端末では地形図を描けませんでした。スコアには影響しません。',
-    terrainNoData: 'この地点の標高データがないため、地形図は省略しています。',
+    terrainNoData: 'この地点の標高データがないため、地形図は省略しています。座標の入力誤りや、海上・国外の地点でないかを確認してください。',
     terrainBody: '敷地周辺の地形を150m標高タイルからサンプリング。見やすさのため鉛直方向を誇張。',
     elevation: '標高', terrainNoteSuffix: '(約1.05km四方で比較。上のスコアに反映済み)',
     portfolioTitle: 'ポートフォリオ概要', portfolioSub: (n) => `${n}拠点、ハザードごとのスコア。詳細ページは入力順で続く。`,
     colLocation: '拠点', colCoords: '座標',
     dataUsedTitle: (d) => `本評価に使用したデータ(生成日:${d})。`,
     provenance: { earthquakes: '地震', typhoons: '台風', rainfall: '降雨', elevation: '標高', freeze: '凍結ハザード' },
-    multiYearMean: '年の多年平均', gumbelNote: 'CHIRPS年最大値、統計的な再現期間推定', resampledNote: 'JAXA AW3D30、150mにリサンプリング',
+    multiYearMean: 'の多年平均', gumbelNote: 'CHIRPS年最大値、統計的な再現期間推定', resampledNote: 'JAXA AW3D30、150mにリサンプリング',
     disclaimerTitle: '免責事項。',
     disclaimerBody: '本レポートは公開の過去実績・気候データに基づく簡易的な選別に使う指標です。将来の災害発生の保証、予想損害額の見積もり、または引受・保険料算定・補償内容決定の唯一の根拠となるものではありません。スコアは中国本土内での相対値です。観測期間を超える降雨の値は統計的な外挿です。標高・地形データは水害ハザードのスコア算出に使用しています。広域データに基づく簡易評価であり、現地調査の代わりにはなりません。',
     copyright: (y) => `© ${y} YM @MSIG. All rights reserved.`,
@@ -3738,19 +4007,20 @@ const RPT_I18N = {
     dominantMech: (name) => `主要致灾因素:<b>${name}</b>。`,
     scCurrent: '当前', scNote: '各气候情景下的得分(仅供参考——总体得分始终采用当前降雨数据)。',
     rainfallTitle: '降雨强度',
-    rainfallBody: (yrs) => `年最大24小时降水量的平均值;重现期由年最大值经统计方法推算。${yrs && yrs < 50 ? `50年和100年数值超出${yrs}年观测记录进行外推。` : ''}`,
-    observedLbl: (yrs) => `观测值(${yrs || '—'}年平均)`, yearLbl: (T) => `${T}年一遇`,
+    rainfallBody: (yrs) => `由约100公里间距的卫星降雨数据插值得到的24小时雨量,局地暴雨可能更强。得分采用10年一遇的数值。${yrs && yrs < 50 ? `50年和100年数值超出${yrs}年观测记录进行外推。` : ''}`,
+    observedLbl: (yrs) => `年最大值平均(${yrs || '—'}年)`, yearLbl: (T) => `${T}年一遇`,
     cmaNote: '参考:中国气象局将50毫米以上定义为暴雨,100毫米以上为大暴雨,250毫米以上为特大暴雨。',
     terrainTitle: '场地周边地形(约1.05公里)',
+    dashNote: '“—”表示无得分(无影响记录或无数据),原因见各地点页面。',
     terrainFailed: '本设备无法绘制地形图,不影响得分。',
-    terrainNoData: '该地点无海拔数据,因此省略地形图。',
+    terrainNoData: '该地点无海拔数据,因此省略地形图。请确认坐标输入无误,且不在海上或境外。',
     terrainBody: '从150米海拔数据采样场地周边地形。为便于观察,垂直方向已做夸张处理。',
     elevation: '海拔', terrainNoteSuffix: '(与周边约1.05公里见方比较,已计入上方得分)',
     portfolioTitle: '标的汇总', portfolioSub: (n) => `共${n}个地点,按灾害分别评分。详细页面按录入顺序排列。`,
     colLocation: '地点', colCoords: '坐标',
     dataUsedTitle: (d) => `本次评估所使用的数据(生成日期:${d})。`,
     provenance: { earthquakes: '地震', typhoons: '台风', rainfall: '降雨', elevation: '海拔', freeze: '冰冻灾害' },
-    multiYearMean: '年多年平均', gumbelNote: 'CHIRPS年最大值,统计推算重现期', resampledNote: 'JAXA AW3D30,重采样至150米',
+    multiYearMean: '多年平均', gumbelNote: 'CHIRPS年最大值,统计推算重现期', resampledNote: 'JAXA AW3D30,重采样至150米',
     disclaimerTitle: '免责声明。',
     disclaimerBody: '本报告基于公开的历史及气候数据,提供初步筛查用的灾害指标。不构成对未来事件的保证,不是预期损失估算,也不能作为核保、定价或承保决策的唯一依据。得分仅为中国大陆范围内的相对值。超出观测期的降雨数值为统计外推结果。海拔与地形数据用于水灾风险得分的计算。本结果是基于区域尺度数据的简易评估,不能替代现场勘查。',
     copyright: (y) => `© ${y} YM @MSIG. 保留所有权利。`,
@@ -3886,7 +4156,7 @@ async function computeReportData(lat, lon, lang) {
 
   const eqInfo = earthquakeRiskInfo(lat, lon);
   const earthquake = eqInfo
-    ? { label: T.hazardLabel('earthquake', tierWords[eqInfo.tier], rptEarthquakeValue(eqInfo, lang)), color: eqInfo.color, colors: EARTHQUAKE_TIER_COLORS, ratio: eqInfo.ratio }
+    ? { label: T.hazardLabel('earthquake', tierWords[eqInfo.tier], rptEarthquakeValue(eqInfo, lang)), color: eqInfo.color, colors: EARTHQUAKE_TIER_COLORS, ratio: eqInfo.ratio, events: earthquakeTopEvents(lat, lon) }
     : { label: earthquakeGeojsonCache ? T.noDataEq : T.eqUnavailable, color: NO_DATA_COLOR, colors: EARTHQUAKE_TIER_COLORS, ratio: null };
 
   const frInfo = freezeRiskInfo(lat, lon);
@@ -4150,6 +4420,7 @@ async function renderReportView(results, lang, only) {
     view.id = 'reportView';
     document.body.appendChild(view);
   }
+  view.lang = lang;
   const today = localDateString();
 
   // 共通ヘッダー。LOGO枠は保険会社ごとの差し替えを想定したプレースホルダ。
@@ -4165,7 +4436,7 @@ async function renderReportView(results, lang, only) {
   const provenanceRows = [
     [T.provenance.earthquakes, earthquakeGeojsonCache ? dataRanges.earthquake : T.unavailable],
     [T.provenance.typhoons, dataRanges.typhoonHazard || T.unavailable],
-    [T.provenance.freeze, dataRanges.freeze + ' ' + T.multiYearMean],
+    [T.provenance.freeze, dataRanges.freeze + (lang === 'en' ? ' ' : '') + T.multiYearMean],
     [T.provenance.rainfall, T.gumbelNote],
     [T.provenance.elevation, T.resampledNote],
   ];
@@ -4295,11 +4566,12 @@ async function renderReportView(results, lang, only) {
         <thead>
           <tr>
             <th></th><th>${T.colLocation}</th><th>${T.colCoords}</th>
-            <th class="num">WA</th><th class="num">FZ</th><th class="num">TY</th><th class="num">EQ</th>
+            ${['water', 'freeze', 'typhoon', 'earthquake'].map(k => `<th class="num">${T.perilNames[k]}</th>`).join('')}
           </tr>
         </thead>
         <tbody>${rows}</tbody>
       </table>
+      <div class="rpt-desc" style="margin-top:8px;">${T.dashNote}</div>
       ${rptFooter}
     </div>`;
   }
@@ -4415,6 +4687,7 @@ async function renderReportView(results, lang, only) {
         <div class="rpt-desc">${HAZARD_DESCRIPTIONS_I18N[lang].earthquake}</div>
         ${rptLegendBar(r.data.earthquake.colors, r.data.earthquake.ratio)}
         <span class="rpt-badge" style="background:${rptBadgeColors(r.data.earthquake.color).bg}; color:${rptBadgeColors(r.data.earthquake.color).text};">${r.data.earthquake.label}</span>
+        ${rptEarthquakeTable(r.data.earthquake.events, lang)}
         </div>
       </div>
 
@@ -4492,7 +4765,7 @@ async function renderReportView(results, lang, only) {
       }, { displayModeBar: false, responsive: false })
         // html2canvas/印刷はWebGLキャンバスを正しく捕捉できないことがあるため、
         // Plotly自身の画像書き出しAPIで静止画に変換し、<img>に差し替えて確実にPDFへ焼き込む
-        .then(() => Plotly.toImage(terrainDiv, { format: 'png', width: terrainDiv.clientWidth * 2, height: 170 * 2 })), RPT_DRAW_TIMEOUT_MS)
+        .then(() => Plotly.toImage(terrainDiv, { format: 'png', width: Math.round(terrainDiv.clientWidth * 1.35), height: 230, scale: 1.5 })), RPT_DRAW_TIMEOUT_MS)
         .then(dataUrl => {
           const img = document.createElement('img');
           img.src = dataUrl;
