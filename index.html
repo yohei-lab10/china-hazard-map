@@ -873,7 +873,7 @@
 <script src="https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js"></script>
 <script>
 // 版の番号。レポート画面とPDFの最後に表示する。index.htmlを直すたびに更新する(古い版が開かれていないか見分けるため)。
-const APP_VERSION = '2027-01-02.3';
+const APP_VERSION = '2027-01-02.4';
 // Peril identity colors (used for chip dots / markers — distinguishes hazard TYPE)
 // 【2026年10月改訂】暗色テーマ+ブランド緑との衝突回避のため、識別色を変更した
 // (水害は緑→青。緑はMSIGブランド色とリスク「Low」に使うため)。
@@ -1549,30 +1549,45 @@ async function loadEarthquakesLive() {
   }
 }
 
-async function fetchGeojsonSafe(path) {
-  try {
-    const res = await fetch(path);
-    if (!res.ok) return null;
-    const geojson = await res.json();
-    if (!geojson.features || geojson.features.length === 0) return null;
-    return geojson;
-  } catch (e) {
+// 【2027年1月】スマートフォンの通信では、川や湖のような大きいファイルのダウンロードが途中で切れることがある。
+// 失敗したら間をあけて最大3回まで試す。読めたものは覚えておき、やり直しのときは足りないファイルだけを取りに行く。
+const DATA_RETRY_WAITS_MS = [1500, 4000];
+const DATA_ATTEMPT_TIMEOUT_MS = 80000; // 1回の上限。通信が止まったまま待ち続けるのを防ぐ
+const dataFileCache = new Map();    // 読めたファイル
+const dataFileInFlight = new Map(); // 取得中のファイル(二重に取らない)
+function fetchDataFile(path, isValid) {
+  if (dataFileCache.has(path)) return Promise.resolve(dataFileCache.get(path));
+  if (dataFileInFlight.has(path)) return dataFileInFlight.get(path);
+  const job = (async () => {
+    for (let n = 0; n <= DATA_RETRY_WAITS_MS.length; n++) {
+      if (n > 0) await new Promise(res => setTimeout(res, DATA_RETRY_WAITS_MS[n - 1]));
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), DATA_ATTEMPT_TIMEOUT_MS);
+      try {
+        const res = await fetch(path, { signal: ctl.signal });
+        if (res.status === 404) return null; // ファイルが無い。やり直しても同じ
+        if (!res.ok) continue;
+        const json = await res.json();
+        if (!isValid(json)) return null;
+        dataFileCache.set(path, json);
+        return json;
+      } catch (e) {
+        console.warn(`読み込み失敗(${n + 1}回目): ${path}`, e);
+      } finally { clearTimeout(timer); }
+    }
     return null;
-  }
+  })().finally(() => dataFileInFlight.delete(path));
+  dataFileInFlight.set(path, job);
+  return job;
+}
+function fetchGeojsonSafe(path) {
+  return fetchDataFile(path, j => Array.isArray(j.features) && j.features.length > 0);
 }
 
 // 海岸線・河川合流部は {"points": [[lon, lat], ...]} という独自形式で、GeoJSONではない。
 // fetchGeojsonSafe は features を持たないJSONをnullとして捨てるため、こちらを使う。
-async function fetchPointsSafe(path) {
-  try {
-    const res = await fetch(path);
-    if (!res.ok) return null;
-    const json = await res.json();
-    if (!Array.isArray(json.points) || json.points.length === 0) return null;
-    return json;
-  } catch (e) {
-    return null;
-  }
+function fetchPointsSafe(path) {
+  return fetchDataFile(path, j => Array.isArray(j.points) && j.points.length > 0);
 }
 
 // 凍結ハザード: freeze_risk.geojson(1度グリッド)と heating_boundary.geojson
@@ -3356,6 +3371,33 @@ function startHazardDataLoad() {
   const timeout = new Promise(resolve => setTimeout(resolve, DATA_READY_TIMEOUT_MS));
   hazardDataReady = Promise.race([loads, timeout]).then(() => { hazardDataSettled = true; });
 }
+// 読めていないデータの名称を返す。空なら全部そろっている。
+const DATA_NAMES_I18N = {
+  en: { earthquake: 'earthquakes', typhoon: 'typhoons', freeze: 'freeze', rainfall: 'rainfall', rivers: 'rivers', lakes: 'lakes', coast: 'coastline (storm surge)', confluence: 'river confluences', floods: 'past floods' },
+  ja: { earthquake: '地震', typhoon: '台風', freeze: '凍結', rainfall: '降雨', rivers: '川', lakes: '湖', coast: '海岸線(高潮)', confluence: '川の合流部', floods: '過去の洪水' },
+  zh: { earthquake: '地震', typhoon: '台风', freeze: '冰冻', rainfall: '降雨', rivers: '河流', lakes: '湖泊', coast: '海岸线(风暴潮)', confluence: '河流汇合处', floods: '历史洪水' },
+};
+function missingHazardData() {
+  return Object.entries({ earthquake: earthquakeGeojsonCache, typhoon: typhoonGeojsonCacheGlobal, freeze: freezeGeojsonCacheGlobal,
+    rainfall: rainfallGeojsonCacheGlobal, rivers: riversGeojsonCacheGlobal, lakes: lakesGeojsonCacheGlobal,
+    coast: coastlinePointsIndex, confluence: confluenceIndex, floods: floodGeojsonCacheGlobal })
+    .filter(([, v]) => !v).map(([k]) => k);
+}
+// 足りないデータがあれば取り直す。maxMsを超えたら、そろわなくても戻る(取得は裏で続く)。
+let hazardDataRetry = null;
+async function ensureHazardData(maxMs) {
+  const miss = missingHazardData();
+  if (!miss.length) return;
+  if (!hazardDataRetry) {
+    const jobs = [];
+    if (miss.includes('earthquake')) { layerGroups.earthquake.clearLayers(); jobs.push(loadEarthquakes()); }
+    if (miss.includes('typhoon')) jobs.push(buildTyphoonHazard());
+    if (miss.includes('freeze')) jobs.push(loadFreeze());
+    if (miss.some(k => !['earthquake', 'typhoon', 'freeze'].includes(k))) jobs.push(buildWaterHazard());
+    hazardDataRetry = Promise.allSettled(jobs).then(() => { hazardDataRetry = null; });
+  }
+  await Promise.race([hazardDataRetry, new Promise(res => setTimeout(res, maxMs))]);
+}
 let queryToken = 0; // 連続して検索したとき、古い検索の結果で上書きしないための番号
 
 // queryPoint に渡す lat/lon は必ずWGS84。GCJ-02(高徳)・BD-09(百度)で入力された場合は
@@ -3377,6 +3419,10 @@ async function queryPoint(lat, lon) {
   if (!hazardDataSettled) {
     resultEl.innerHTML = '<div class="empty-card"><div class="ec-title">Loading hazard data…</div><div class="ec-text">The evaluation starts when all datasets are ready.</div></div>';
     await hazardDataReady;
+    if (token !== queryToken) return;
+  }
+  if (missingHazardData().length) {
+    await ensureHazardData(20000);
     if (token !== queryToken) return;
   }
 
@@ -4325,9 +4371,26 @@ async function generateIntegratedReport() {
     status.textContent = 'Loading hazard data…';
     await hazardDataReady;
   }
+  const lang = document.querySelector('input[name="reportLang"]:checked').value;
+  // 欠けたデータのまま、気づかずにお客様用のPDFを作らないよう、取り直してから確認する
+  if (missingHazardData().length) {
+    status.textContent = 'Some data is missing. Downloading again…';
+    await ensureHazardData(DATA_READY_TIMEOUT_MS);
+    const miss = missingHazardData();
+    if (miss.length) {
+      const names = k => miss.map(m => DATA_NAMES_I18N[k][m]).join(k === 'en' ? ', ' : '、');
+      const msg = { en: `Could not load: ${names('en')}.\nThe report will show these as "not evaluated" and may understate the hazard.\nCreate it anyway?`,
+        ja: `読み込めないデータがあります: ${names('ja')}\nこのまま作ると「未評価」になり、危険度が低く出ることがあります。\n作成しますか?`,
+        zh: `以下数据未能加载:${names('zh')}\n继续生成时将显示为"未评估",可能低估风险。\n是否继续?` }[lang];
+      if (!confirm(msg)) {
+        status.textContent = `Stopped: could not load ${names('en')}. Check the connection and try again.`;
+        btn.disabled = false;
+        return;
+      }
+    }
+  }
   status.textContent = 'Computing hazard data…';
   let step = 'loading report tools'; // 失敗したとき、どこで止まったかを表示する
-  const lang = document.querySelector('input[name="reportLang"]:checked').value;
 
   try {
     await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js');
