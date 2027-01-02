@@ -1741,7 +1741,7 @@ async function buildTyphoonHazard() {
   });
 }
 
-// 水害ハザード: 降雨強度(CHIRPS)と標高(Open-Elevation)の高い方を基礎リスクとし、
+// 水害ハザード: 降雨強度(CHIRPS)と標高の高い方を基礎リスクとし、
 // 過去の洪水実績(DFO)で最大1.5倍まで底上げする。データ欠損セルは灰色で明示する。
 let rainfallGeojsonCacheGlobal = null;
 let elevationGeojsonCacheGlobal = null;
@@ -1944,9 +1944,9 @@ function loadElevTile(latFloor, lonFloor) {
   if (!elevTileCache.has(key)) {
     elevTileCache.set(key, (async () => {
       if (typeof GeoTIFF === 'undefined') throw new Error('geotiff library not loaded (CDN blocked?)');
-      const tiff = await GeoTIFF.fromUrl(`${ELEV_TILE_DIR}${key}.tif`);
-      return await tiff.getImage();
-    })().catch((e) => { elevTileErrors.set(key, String(e && e.message || e)); console.error('elevation tile load failed', key, e); return null; }));
+      const open = async () => (await GeoTIFF.fromUrl(`${ELEV_TILE_DIR}${key}.tif`)).getImage();
+      try { return await open(); } catch (e) { return await open(); } // 一時的な通信エラーに備えて1回だけやり直す
+    })().catch((e) => { elevTileErrors.set(key, String(e && e.message || e)); console.error('elevation tile load failed', key, e); elevTileCache.delete(key); return null; })); // 失敗は保存せず、次の検索で読み直す
   }
   return elevTileCache.get(key);
 }
@@ -2003,7 +2003,8 @@ async function loadElevationBlock(lat, lon, halfPx) {
         const gxx = tx * ELEV_TILE_PX + cx;
         const bi = (gyy - y0) * size + (gxx - x0);
         if (bi < 0 || bi >= values.length) continue;
-        values[bi] = band[(r - top) * w + (cx - left)];
+        const v = band[(r - top) * w + (cx - left)];
+        values[bi] = v > -500 ? v : null; // 欠損値(-9999など)は標高として使わない
       }
     }
   }));
@@ -2383,7 +2384,7 @@ function combineWaterHazard(fluvial, pluvial, surge, fluvialSource) {
 // 水害スコアに添える注記。評価できなかった機構がある場合、スコアは
 // 「残った機構だけで計算した値」であり、実際のハザードを過小評価しうる。
 // その事実を画面とレポートの両方に必ず出す。
-function waterCaveatText(missing) {
+function waterCaveatText(missing, noElevation) {
   const parts = [];
   const hasMissing = missing && missing.length > 0;
   // 「観測範囲外」と「取得失敗」を文言で断定し分けられない(rainfallIntensityScore は
@@ -2394,6 +2395,7 @@ function waterCaveatText(missing) {
   const noRivers = !riverSpatialIndex, noLakes = !lakeSpatialIndex;
   const partialFluvial = noRivers !== noLakes;
   if (partialFluvial) parts.push(noRivers ? 'rivers (no data; lakes only)' : 'lakes (no data; rivers only)');
+  if (noElevation) parts.push('elevation (no data; height above water and local low points not reflected)');
   if (!confluenceIndex) parts.push('river confluence adjustment (no data)');
   if (!floodGeojsonCacheGlobal) parts.push('past flood record adjustment (no data)');
   if (parts.length === 0) return '';
@@ -2562,7 +2564,7 @@ function pointResultHtml(lat, lon, hazards, ctx) {
       </button>
       <button type="button" class="btn-ghost" data-act="legend">Legend</button>
     </div>
-    <div class="elev-strip"><span>Elevation</span><b>${ctx.centerElev.toFixed(1)} m</b></div>
+    <div class="elev-strip"><span>Elevation</span><b>${ctx.centerElev === null ? 'No data' : ctx.centerElev.toFixed(1) + ' m'}</b></div>
     <div class="result-elev">${ctx.depLabel.text}</div>
     <div class="extent-legend">
       <span><span class="swatch" style="border-top:1.5px dashed #B9C7BB;"></span>Evaluated area (~3.15km)</span>
@@ -2904,13 +2906,10 @@ function floodTileColor(lat, lon) {
   return WARNING_TIER_COLORS[Math.min(4, Math.floor(ratio * 5))];
 }
 
-// so failed lookups are retried automatically before surfacing an error.
 // ==== Point lookup: elevation ====
-// Open-Elevation supports CORS for direct browser calls (unlike the free tier of
-// Open-Topo-Data, which requires a paid plan for CORS). It's occasionally flaky,
-// so failed lookups are retried automatically before surfacing an error.
-const OPEN_ELEVATION_URL = 'https://api.open-elevation.com/api/v1/lookup';
-const ELEVATION_MAX_RETRIES = 2;
+// 【2027年1月修正】標高は自サイトの150mタイルだけから読む。以前はタイルが読めないと、検索地点と
+// 周囲441点の座標を国外の Open-Elevation へ送っていた(引受物件の所在地が外部に渡る)。
+// 読めない場合は外部へ送らず「標高データなし」とし、標高を使わない評価だけを続ける。
 
 // 検索地点周辺を細かい格子(グリッド)状にサンプリングして面で塗るための設定。
 // 【2026年9月改訂】標高がローカルの150mタイル(AW3D30)になり、1マスあたりの
@@ -3021,35 +3020,12 @@ function rainfallFreqHtml(freq) {
 function metersToDegLat(m) { return m / 111000; }
 function metersToDegLon(m, lat) { return m / (111000 * Math.cos(lat * Math.PI / 180)); }
 
-// 標高タイルから複数地点の標高をまとめて取得する。タイルが存在しない範囲
-// (パミール高原・モンゴル国内の一部)では null を返すので、呼び出し側で
-// Open-Elevation にフォールバックする。
-let elevLastMissing = null; // 直近のタイル参照で値が取れなかった地点数(原因切り分け用)
-async function elevationsFromTiles(block, locations) {
-  if (!block || !block.ok) return null;
-  const out = locations.map(l => block.get(l.latitude, l.longitude));
-  const missing = out.filter(v => v === null || typeof v !== 'number').length;
-  elevLastMissing = { missing, total: out.length };
-  return missing ? null : out;
-}
-
-async function fetchElevations(locations) {
-  for (let attempt = 1; attempt <= ELEVATION_MAX_RETRIES; attempt++) {
-    try {
-      const res = await fetch(OPEN_ELEVATION_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ locations }),
-      });
-      if (!res.ok) throw new Error('elevation api error');
-      const data = await res.json();
-      const results = data.results || [];
-      if (results.length < locations.length) throw new Error('insufficient results');
-      return results.map(r => r.elevation);
-    } catch (e) {
-      if (attempt === ELEVATION_MAX_RETRIES) throw e;
-    }
-  }
+// 標高タイルから複数地点の標高をまとめて取得する。読めない地点は null のまま返す。
+function elevationsFromTiles(block, locations) {
+  return locations.map(l => {
+    const v = block ? block.get(l.latitude, l.longitude) : null;
+    return typeof v === 'number' ? v : null;
+  });
 }
 
 // 【2026年12月追加】全データの読み込みが終わるまで評価を始めない。以前は起動直後に検索すると、
@@ -3075,7 +3051,7 @@ async function queryPoint(lat, lon) {
   // 前回の表示を残したまま差し替える。
   const samePoint = lastQueriedLatLon && Math.abs(lastQueriedLatLon.lat - lat) < 1e-9 && Math.abs(lastQueriedLatLon.lon - lon) < 1e-9;
   if (!samePoint) {
-    resultEl.innerHTML = '<div class="empty-card"><div class="ec-title">Evaluating…</div><div class="ec-text">Fetching elevation and evaluating all four hazards.</div></div>';
+    resultEl.innerHTML = '<div class="empty-card"><div class="ec-title">Evaluating…</div><div class="ec-text">Reading elevation and evaluating all four hazards.</div></div>';
   }
 
   lastQueriedLatLon = { lat, lon };
@@ -3106,15 +3082,8 @@ async function queryPoint(lat, lon) {
     // 河川頂点も参照するため、余裕をみて ±30画素(約4.6km四方)を1回で読む。
     const elevBlock = await loadElevationBlock(lat, lon, 30);
 
-    let elevations = await elevationsFromTiles(elevBlock, locations);
-    let gridElevations = await elevationsFromTiles(elevBlock, gridLocations);
-    if (!elevations || !gridElevations) {
-      // タイル欠損範囲: 従来どおりOpen-Elevation APIにフォールバックする
-      [elevations, gridElevations] = await Promise.all([
-        fetchElevations(locations),
-        fetchElevations(gridLocations),
-      ]);
-    }
+    const elevations = elevationsFromTiles(elevBlock, locations);
+    const gridElevations = elevationsFromTiles(elevBlock, gridLocations);
 
     if (token !== queryToken) return;
 
@@ -3164,7 +3133,7 @@ async function queryPoint(lat, lon) {
         label: `${tierLabels[tier]} water hazard (${finalRisk.toFixed(2)})`,
         color: WARNING_TIER_COLORS[tier], colors: WARNING_TIER_COLORS, ratio: finalRisk,
         dominant: waterCombined.dominant,
-        caveat: waterCaveatText(waterCombined.missing),
+        caveat: waterCaveatText(waterCombined.missing, centerElev === null),
         freqInfo: rainfallFreq, freqHtmlFn: rainfallFreqHtml,
       };
     }
@@ -3330,7 +3299,8 @@ async function queryPoint(lat, lon) {
     centerOnPoint(lat, lon, Math.max(map.getZoom(), 13));
   } catch (e) {
     if (token !== queryToken) return;
-    resultEl.innerHTML = '<div class="empty-card"><div class="ec-title">Could not evaluate this point</div><div class="ec-text">Could not fetch elevation data. Please try again shortly.' + (elevTileErrors.size ? '<br><small>Tile errors: ' + Array.from(elevTileErrors.entries()).map(([k, v]) => k + ' — ' + escapeHtml(v)).join('; ') + '</small>' : '<br><small>Elevation tiles (JAXA) returned no value for ' + (elevLastMissing ? elevLastMissing.missing + ' of ' + elevLastMissing.total + ' sample points' : 'this point') + ' (tile file missing or unreadable); the external fallback API also failed.</small>') + '</div></div>';
+console.error('point evaluation failed', e);
+    resultEl.innerHTML = '<div class="empty-card"><div class="ec-title">Could not evaluate this point</div><div class="ec-text">An unexpected error occurred. Please reload the page and try again.</div></div>';
   }
 }
 
@@ -3681,6 +3651,7 @@ const RPT_I18N = {
     cmaNote: 'For reference: CMA classifies 50mm+ as rainstorm, 100mm+ as heavy rainstorm, 250mm+ as extreme rainstorm.',
     currentNote: (pct) => `Score always uses the Current 50-year value; +1.5°C/+2°C shown for reference only.`,
     terrainTitle: 'Terrain around the site (approx. 1.05km)',
+    terrainNoData: 'Elevation data is not available for this site, so the terrain chart is omitted.',
     terrainBody: 'Terrain sampled from 150m elevation tiles around the site. Vertical scale exaggerated for visibility.',
     elevation: 'Elevation', terrainNoteSuffix: 'considering the surrounding ~1.05km (roughly 450m in each direction from the site) — factored into the score above.',
     portfolioTitle: 'Portfolio summary', portfolioSub: (n) => `${n} locations, with each hazard scored separately. Detailed pages follow in the same order as entered.`,
@@ -3719,6 +3690,7 @@ const RPT_I18N = {
     cmaNote: '参考:中国気象局は50mm以上を暴雨、100mm以上を大暴雨、250mm以上を特大暴雨と分類。',
     currentNote: (pct) => `スコアは常に現在の50年確率値を使用。+1.5℃/+2℃は参考値。`,
     terrainTitle: '敷地周辺の地形(約1.05km)',
+    terrainNoData: 'この地点の標高データがないため、地形図は省略しています。',
     terrainBody: '敷地周辺の地形を150m標高タイルからサンプリング。見やすさのため鉛直方向を誇張。',
     elevation: '標高', terrainNoteSuffix: '周辺(半径約450m)の高所と比較 — 上記スコアに反映済み。',
     portfolioTitle: 'ポートフォリオ概要', portfolioSub: (n) => `${n}拠点、ハザードごとのスコア。詳細ページは入力順で続く。`,
@@ -3757,6 +3729,7 @@ const RPT_I18N = {
     cmaNote: '参考:中国气象局将50毫米以上定义为暴雨,100毫米以上为大暴雨,250毫米以上为特大暴雨。',
     currentNote: (pct) => `得分始终采用当前的50年一遇数值;+1.5°C/+2°C仅供参考。`,
     terrainTitle: '场地周边地形(约1.05公里)',
+    terrainNoData: '该地点无标高数据,因此省略地形图。',
     terrainBody: '从150米标高瓦片采样场地周边地形。为便于观察,垂直方向已做夸张处理。',
     elevation: '标高', terrainNoteSuffix: '相较于周边(半径约450米)高地——已计入上方得分。',
     portfolioTitle: '投资组合概要', portfolioSub: (n) => `共${n}个地点,按灾害分别评分。详细页面按录入顺序排列。`,
@@ -3777,8 +3750,7 @@ async function computeReportData(lat, lon, lang) {
   const typhoonWords = TYPHOON_TIER_LABELS_RPT_I18N[lang] || TYPHOON_TIER_LABELS_RPT_I18N.en;
   const locations = [{ latitude: lat, longitude: lon }];
   const reportBlock = await loadElevationBlock(lat, lon, 30);
-  let elevations = await elevationsFromTiles(reportBlock, locations);
-  if (!elevations) elevations = await fetchElevations(locations);
+  const elevations = elevationsFromTiles(reportBlock, locations);
   const centerElev = elevations[0];
 
   // 地点検索と同じ3機構モデルで評価する。窪み係数は21x21グリッドの標高分布から求める。
@@ -3842,7 +3814,7 @@ async function computeReportData(lat, lon, lang) {
       color: WARNING_TIER_COLORS[tier], colors: WARNING_TIER_COLORS, ratio: finalRisk,
       dominant: reportCombined.dominant, dominantKey: reportCombined.dominantKey,
       mech: { river: reportFluvial, surface: reportPluvial, surge: reportSurge },
-      caveat: waterCaveatText(reportCombined.missing),
+      caveat: waterCaveatText(reportCombined.missing, centerElev === null),
       byScenario,
     };
   }
@@ -4302,7 +4274,8 @@ async function renderReportView(results, lang) {
              depressionFactorLabel()が英語で返すため、ja/zhでもこの部分だけ英語のまま。 -->
         <div>
           <div class="rpt-h" style="font-size:9.5px;">${T.terrainTitle}</div>
-          <div class="rpt-desc">${T.terrainBody}</div>
+          <div class="rpt-desc">${r.data.centerElev === null ? T.terrainNoData : T.terrainBody}</div>
+          ${r.data.centerElev === null ? '' : `
           <div class="rpt-kv">
             <div class="rpt-kv-item">
               <div class="rpt-kv-k">${T.elevation}</div>
@@ -4310,7 +4283,7 @@ async function renderReportView(results, lang) {
             </div>
           </div>
           <div class="rpt-desc" style="margin-top:2px;">${r.data.depLabel.text}, ${T.terrainNoteSuffix}</div>
-          <div id="rptTerrain${i}" style="width:100%; height:170px;"></div>
+          <div id="rptTerrain${i}" style="width:100%; height:170px;"></div>`}
         </div>
         </div>
         </div>
@@ -4392,6 +4365,7 @@ async function renderReportView(results, lang) {
     // 150mタイルの1画素より狭い範囲だったため凹凸がほとんど表現できなかった。
     // 窪み係数の計算に使う21x21グリッド(±1.5km、441点)をそのまま流用して解像度を上げる。
     const terrainDiv = document.getElementById(`rptTerrain${i}`);
+    if (!terrainDiv) { Promise.all(tasks).then(resolveLoc); return; } // 標高データなし
     const tr = r.data.terrain;
     const z = tr ? tr.z : [[r.data.centerElev]];
     const axis = tr ? tr.axis : [0];
@@ -4570,6 +4544,8 @@ const LONG_PRESS_MS = 500;
 const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
 let longPressTimer = null;
 let longPressStartPoint = null;
+let longPressFired = false; // 今触れている指で長押し検索が動いたか
+let lastTouchAt = 0;
 
 function cancelLongPress() {
   if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
@@ -4580,9 +4556,11 @@ function startLongPress(evt) {
   const containerPoint = map.mouseEventToContainerPoint(evt);
   const latlng = map.containerPointToLatLng(containerPoint);
   longPressStartPoint = containerPoint;
+  longPressFired = false;
   clearTimeout(longPressTimer);
   longPressTimer = setTimeout(() => {
     longPressTimer = null;
+    longPressFired = true;
     document.getElementById('searchLat').value = latlng.lat.toFixed(4);
     document.getElementById('searchLon').value = latlng.lng.toFixed(4);
     queryPoint(latlng.lat, latlng.lng);
@@ -4601,18 +4579,28 @@ const mapContainer = map.getContainer();
 // タッチ操作(スマホ): touchstartは指を触れた瞬間に発火するため、ここでタイマーを開始する
 mapContainer.addEventListener('touchstart', (e) => {
   if (e.touches.length !== 1) { cancelLongPress(); return; } // 2本指以降(ピンチ操作等)は対象外
-  e.preventDefault(); // OS標準の長押しメニューを抑止し、後続の合成mousedownの重複発火も防ぐ
+  // 【2027年1月修正】ここで preventDefault() を呼ぶと、ブラウザがタップの click を作らなくなり、
+  // 地図上の印(地震・台風)を押しても詳細が開かなかった。OS標準の長押しメニューは、CSSの
+  // -webkit-touch-callout / user-select と下の contextmenu の抑止で防ぐ。
+  lastTouchAt = Date.now();
   startLongPress(e.touches[0]);
-}, { passive: false });
+}, { passive: true });
 mapContainer.addEventListener('touchmove', (e) => {
   if (e.touches.length !== 1) return;
   moveLongPress(e.touches[0]);
 }, { passive: true });
-mapContainer.addEventListener('touchend', cancelLongPress, { passive: true });
+mapContainer.addEventListener('touchend', (e) => {
+  lastTouchAt = Date.now();
+  // 長押しで検索した直後は、指を離したときの click で印の詳細まで開かないようにする
+  if (longPressFired && e.cancelable) e.preventDefault();
+  longPressFired = false;
+  cancelLongPress();
+}, { passive: false });
 mapContainer.addEventListener('touchcancel', cancelLongPress, { passive: true });
 
 // マウス操作(PC): mousedownは押した瞬間に発火するため、そのまま使える
-mapContainer.addEventListener('mousedown', startLongPress);
+// (タップの直後にブラウザが作る互換mousedownは無視する)
+mapContainer.addEventListener('mousedown', (e) => { if (Date.now() - lastTouchAt > 1000) startLongPress(e); });
 mapContainer.addEventListener('mousemove', moveLongPress);
 mapContainer.addEventListener('mouseup', cancelLongPress);
 
