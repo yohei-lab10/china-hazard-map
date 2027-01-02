@@ -12,9 +12,10 @@ URLを知っていれば社外からも開けるため、社内サーバーへ�
 算出基準・計算式の詳細は`china_hazard_map_manual`(p.26〜28)、設計変遷は`CHANGELOG.md`
 を参照。雷の復活が必要になった場合は`LIGHTNING_HANDOVER.md`を参照。
 
-- **設計の全体像・算出式・データソースの詳細・引き継ぎ情報**: `china_hazard_map_manual_v27.pptx`
-  (台風・地震の算出式は2027年1月に変更した。v27は旧方式のままなので、v28までは下の「計算手順」を優先する)
-- **変更履歴(なぜ今の形になったか)**: `CHANGELOG.md`
+- **設計の全体像・算出式・データソースの詳細・引き継ぎ情報**: `china_hazard_map_manual_v28.pptx`
+  (2027-01-02時点。計算手順が食い違うときは`index.html`を正とする)
+- **変更履歴(なぜ今の形になったか)**: 2026-11-27以降は`CHANGELOG_追記_2026-11-27.md`。
+  それより前の`CHANGELOG.md`はこのリポジトリにない(2027-01-02確認)
 - **このファイル(README.md)**: 「今どう運用するか」だけを載せる手順書
 
 ---
@@ -37,6 +38,10 @@ URLを知っていれば社外からも開けるため、社内サーバーへ�
 ```
 china-hazard-map/
 ├── index.html                  サイト本体・全ロジック
+├── README.md                   このファイル
+├── CHANGELOG_追記_2026-11-27.md  変更ログ(2026-11-27以降)
+├── EARTHQUAKE_SOURCES.md       地震の補正の根拠とURL
+├── china_hazard_map_manual_v28.pptx  説明書
 ├── .github/workflows/
 │   └── update-data.yml         定期実行・手動実行の定義
 ├── scripts/                    データ取得・再生成スクリプト
