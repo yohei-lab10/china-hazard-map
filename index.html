@@ -944,7 +944,7 @@ const METHODOLOGY = [
   { label: 'Typhoon Hazard', color: COLORS.typhoonHazard,
     desc: 'Source: IBTrACS historical typhoon track data. Wind at a point is estimated with a modified Rankine profile: maximum wind near the center, weakening to 34kt at the recorded 34kt radius (radius of maximum wind per Willoughby et al. 2006). Gusts, storm asymmetry and terrain are not reflected. Past activity, not a forecast.' },
   { label: 'Earthquakes', color: COLORS.earthquake,
-    desc: 'Source: USGS Earthquake Catalog, M5.0+ since September 1976 (the July 1976 Tangshan earthquake is not included). For each event, seismic intensity at the point (China Seismic Intensity Scale, CSIS) is estimated with the regional attenuation relations behind GB 18306-2015, along the major axis; the highest is used. Score steps correspond to CSIS 6, 7, 8 and 9. Regional boundaries and the treatment of deep events are approximations. Not a substitute for the GB 18306 design values.' },
+    desc: 'Source: USGS Earthquake Catalog, M5.0+ since 1900 (many smaller events before the 1970s are missing). For each event, seismic intensity at the point (China Seismic Intensity Scale, CSIS) is estimated with the regional attenuation relations behind GB 18306-2015, along the major axis; the highest is used. Score steps correspond to CSIS 6, 7, 8 and 9. Regional boundaries and the treatment of deep events are approximations. Not a substitute for the GB 18306 design values.' },
   { label: 'Point Lookup', color: '#5C6675',
     desc: 'A point search (coordinates, or a long-press on the map) evaluates all four hazards at once and shows each hazard level separately (no combined rating — the hazards are different kinds of risk). Elevation is read for the point and its surroundings. The chips on the map only change which hazard is drawn on the map after a search: Select one or more hazard chips to draw them on the map around the point. Nothing is drawn before a search or until a chip is selected.' },
 ];
@@ -1139,7 +1139,7 @@ function setOverlay(key, opts) {
 // 引受記録として、後から同じ判断を再現できる状態にしておく必要がある。
 let dataRanges = { typhoonHazard: null, earthquake: null, freeze: '2005/07–2025/06' };
 // 地震データが事前生成ファイルではなく直近30日のライブ問い合わせにフォールバックしたか。
-// 50年分と30日分では評価の土台がまったく違うため、黙って切り替わってはいけない。
+// 1900年からの記録と30日分では評価の土台がまったく違うため、黙って切り替わってはいけない。
 let earthquakeFallbackLive = false;
 
 // 凡例: 5段階の色(画面用)と、選択中の地図表示(個別ハザード)の説明。
@@ -1271,6 +1271,23 @@ function earthquakeNoDataLabel() {
 }
 let floodGeojsonCacheGlobal = null;
 
+// データがまだ旧版(1976年9月〜)のとき、画面とレポートの「1900年〜」という説明を実際の期間に合わせる。
+// 新版の fetch_earthquakes.py が書き込む metadata の有無で見分ける。
+function useOldEarthquakePeriodText() {
+  const swap = (t) => t.replace('M5.0+ since 1900 (many smaller events before the 1970s are missing)', 'M5.0+ since September 1976 (the July 1976 Tangshan earthquake is not included)')
+    .replace('1900 to present', 'Sep 1976 to present').replace('since 1900 only (many smaller events before the 1970s are missing)', 'since September 1976 only (the July 1976 Tangshan earthquake is not included)').replace('since 1900', 'since September 1976')
+    .replace('1900年以降の記録だけに基づき、1970年代より前は小さい地震の多くが欠けています。', '1976年9月以降の記録だけに基づき、同年7月の唐山地震を含みません。').replace('1900年〜', '1976年9月〜').replace('1900年以降', '1976年9月以降')
+    .replace('且1970年代以前的较小地震多有缺失', '未计入同年7月的唐山地震').replace('1900年至今', '1976年9月至今').replace('1900年以来', '1976年9月以来');
+  const m = METHODOLOGY.find(x => x.label === 'Earthquakes');
+  m.desc = swap(m.desc);
+  ['en', 'ja', 'zh'].forEach(l => {
+    HAZARD_DESCRIPTIONS_I18N[l].earthquake = swap(HAZARD_DESCRIPTIONS_I18N[l].earthquake);
+    const e = HAZARD_EXPLAIN_I18N[l].earthquake;
+    e.what = swap(e.what); e.limit = swap(e.limit);
+  });
+  renderMethodology();
+}
+
 async function loadEarthquakes() {
   document.getElementById('statusLabel').textContent = 'Fetching earthquakes…';
 
@@ -1279,6 +1296,7 @@ async function loadEarthquakes() {
 
   if (geojson) {
     earthquakeGeojsonCache = geojson;
+    if (!geojson.metadata?.catalog_start) useOldEarthquakePeriodText();
     let count = 0;
     let minTime = Infinity, maxTime = -Infinity;
     geojson.features.forEach(f => {
@@ -1316,7 +1334,7 @@ async function loadEarthquakes() {
 
   // Fallback: live last-30-days query, used only until the backfilled file exists
   // 【2026年12月修正】直近30日の地震は地図のマーカーにだけ使い、評価には使わない
-  // (50年分の代わりにならないため)。評価は「未評価」と表示する。
+  // (全期間の記録の代わりにならないため)。評価は「未評価」と表示する。
   // USGSへの接続が遅くても地点検索を待たせないよう、ここでは完了を待たない。
   earthquakeFallbackLive = true;
   dataRanges.earthquake = 'not evaluated (catalog unavailable)';
@@ -2633,7 +2651,6 @@ const EQ_ATTENUATION = {
   southwest: { A: 6.4580, B: 1.2746, C: -4.4709, R0: 25 }, // 西南区(青藏区)
   east:      { A: 5.7123, B: 1.3626, C: -4.2903, R0: 25 }, // 東部強震区(中強地震区も同じ式で代用)
 };
-const EQ_PREFILTER_KM = 700; // これより遠い地震は、カタログ最大のM7.9でも烈度4台前半以下
 function earthquakeZone(lat, lon) {
   if (lon >= 105) return EQ_ATTENUATION.east;
   return (lon < 97 && lat >= 37) ? EQ_ATTENUATION.xinjiang : EQ_ATTENUATION.southwest;
@@ -2650,11 +2667,14 @@ function earthquakeRiskInfo(lat, lon) {
   let best = null; // { mag, dist, intensity }
   earthquakeGeojsonCache.features.forEach(f => {
     const [flon, flat] = f.geometry.coordinates;
-    if (!degBboxFilter(lat, lon, flat, flon, EQ_PREFILTER_KM)) return; // 先に安価な絞り込み
     const mag = f.properties?.mag;
     if (typeof mag !== 'number') return;
+    // 先に安価な絞り込み: 推定烈度が3度に届かない距離の地震を除く(規模が大きいほど遠くまで届く)
+    const z = earthquakeZone(flat, flon);
+    const reachKm = Math.pow(10, (z.A + z.B * mag - 3) / -z.C);
+    if (!degBboxFilter(lat, lon, flat, flon, reachKm)) return;
     const dist = haversineKm(lat, lon, flat, flon);
-    const intensity = estimatedIntensity(mag, dist, f.properties?.depth_km, earthquakeZone(flat, flon));
+    const intensity = estimatedIntensity(mag, dist, f.properties?.depth_km, z);
     if (!best || intensity > best.intensity) best = { mag, dist, intensity };
   });
   if (!best || best.intensity < 3) return null; // 有感の下限付近。これ未満は影響なしとして扱う
@@ -3429,19 +3449,19 @@ let reportLocAutoFilled = false; // Location 1が検索地点からの自動入�
 // rptWaterMechChips)で表現するため、説明文からは詳細を割愛している。
 const HAZARD_DESCRIPTIONS_I18N = {
   en: {
-    earthquake: 'USGS catalog, M5.0+, Sep 1976 to present. Shaking at the site (China Seismic Intensity Scale, CSIS) is estimated for each event with the GB 18306-2015 attenuation relations; the strongest is shown.',
+    earthquake: 'USGS catalog, M5.0+, 1900 to present. Shaking at the site (China Seismic Intensity Scale, CSIS) is estimated for each event with the GB 18306-2015 attenuation relations; the strongest is shown.',
     typhoon: 'IBTrACS best-track data. The strongest estimated wind at this point, weakening with distance from the storm center, is shown with its JMA class.',
     water: 'Highest of three mechanisms is shown:',
     freeze: 'Source: NASA POWER daily climate data, Jul 2005 – Jun 2025 (20 winter seasons), combined with CMA cold-wave classes.',
   },
   ja: {
-    earthquake: 'USGS地震カタログ(M5.0以上、1976年9月〜)。GB 18306-2015の減衰式で、各地震によるこの地点の揺れ(中国地震烈度、CSIS)を推定し、最大値を表示。',
+    earthquake: 'USGS地震カタログ(M5.0以上、1900年〜)。GB 18306-2015の減衰式で、各地震によるこの地点の揺れ(中国地震烈度、CSIS)を推定し、最大値を表示。',
     typhoon: 'IBTrACSのベストトラックデータ。中心から離れるほど弱まる風速分布で、この地点の風速を推定し、最大値をJMA階級とともに表示。',
     water: '3つの機構のうち最も深刻な値を表示:',
     freeze: '出典:NASA POWER日次気候データ(2005年7月〜2025年6月、20シーズン)、中国気象局の寒潮階級を併用。',
   },
   zh: {
-    earthquake: '基于USGS地震目录(M5.0以上,1976年9月至今)。采用GB 18306-2015的衰减关系推定各次地震在本地点的烈度(CSIS),显示最大值。',
+    earthquake: '基于USGS地震目录(M5.0以上,1900年至今)。采用GB 18306-2015的衰减关系推定各次地震在本地点的烈度(CSIS),显示最大值。',
     typhoon: '基于IBTrACS最佳路径数据。按风速随距中心距离衰减的分布推定本地点风速,显示最大值及其JMA等级。',
     water: '显示三种机制中最严重的数值:',
     freeze: '数据来源:NASA POWER逐日气候数据(2005年7月至2025年6月,共20个冬季),并结合中国气象局寒潮等级。',
@@ -3458,7 +3478,7 @@ const HAZARD_EXPLAIN_I18N = {
     water: { what: 'Exposure to flooding from rivers and lakes, ponding after heavy rain, and coastal storm surge. The three are assessed separately and the most severe one sets the score.', read: 'Rainfall figures show the 24-hour rain expected once in 10 to 100 years. Low-lying or bowl-shaped ground raises the chance of water collecting. Warming scenarios show sensitivity only.', limit: 'Based on regional-scale data. It does not replace a site survey or a review of drainage and flood defences.' },
     freeze: { what: 'Exposure to long sub-zero spells and sudden cold snaps that can burst pipes, damage outdoor equipment and interrupt operations.', read: 'The score reflects how long and how intense the worst freezing spells are, and how often severe cold waves occur. It also considers whether the region normally has winter heating: a mild-winter region can be hit harder because buildings and pipes are rarely built for deep cold.', limit: 'Regional climate data. Local insulation, heating and pipe protection are not reflected.' },
     typhoon: { what: 'Exposure to tropical cyclones that have passed near the site, grouped by the JMA intensity scale.', read: 'The highlighted band is the class of this site’s typhoon score, which reflects both the strongest estimated wind and how often storms have affected the site. It can therefore be higher than the wind class shown in brackets. The return period counts all typhoon-strength (34kt+) impacts, whatever their class.', limit: 'Based on historical tracks and an average wind profile. Gusts, the stronger right-hand side of the storm, terrain and building structure are not reflected.' },
-    earthquake: { what: 'Exposure to ground shaking from earthquakes recorded around the site over several decades.', read: 'The number after CSIS is the estimated intensity at the site: 6 is the onset of slight damage, and each color step is one degree. Large earthquakes count even when they are far away.', limit: 'Based on about 50 years of records only, so the level can be well below the seismic design level in GB 18306; check that standard as well. The July 1976 Tangshan earthquake predates the catalogue. Long fault ruptures, soil conditions and building codes are not reflected, so shaking close to a major fault can be underestimated.' },
+    earthquake: { what: 'Exposure to ground shaking from earthquakes recorded around the site since 1900.', read: 'The number after CSIS is the estimated intensity at the site: 6 is the onset of slight damage, and each color step is one degree. Large earthquakes count even when they are far away.', limit: 'Based on records since 1900 only (many smaller events before the 1970s are missing), so the level can be well below the seismic design level in GB 18306; check that standard as well. Long fault ruptures, soil conditions and building codes are not reflected, so shaking close to a major fault can be underestimated.' },
   },
   ja: {
     score: 'スコア', latitude: '緯度', longitude: '経度', labels: { what: '概要', read: '見方', limit: '留意点' },
@@ -3468,7 +3488,7 @@ const HAZARD_EXPLAIN_I18N = {
     water: { what: '河川・湖の氾濫、豪雨後の内水(冠水)、沿岸の高潮による浸水の危険度。3つの機構を個別に評価し、最も深刻なものをスコアとします。', read: '降雨量は、10〜100年に一度想定される24時間雨量です。低地や窪地では水が溜まりやすくなります。気候シナリオは感度を示す参考値です。', limit: '広域データに基づく評価です。現地調査や排水・防水設備の確認の代わりにはなりません。' },
     freeze: { what: '長く続く氷点下や急な寒波により、配管の破裂、屋外設備の損傷、操業停止が起こる危険度。', read: '最悪クラスの凍結期間の長さと強さ、強い寒波の頻度を反映します。冬に暖房が通常使われる地域かどうかも考慮し、冬が温暖な地域は建物・配管が寒さに備えていないことが多いため、相対的に高くなる場合があります。', limit: '広域の気候データに基づきます。個別の断熱・暖房・配管保護の状況は反映されません。' },
     typhoon: { what: '拠点の近くを通過した熱帯低気圧の強さを、JMA階級で分類した危険度。', read: '強調表示された帯は、この地点の台風スコアの区分です。推定風速の最大値と、台風の影響を受けた回数の両方を反映するため、かっこ内の風速の階級より上になることがあります。再現期間は、階級を問わず34kt以上の台風の影響すべてから算出します。', limit: '過去の進路記録と平均的な風速分布に基づきます。突風、進行方向右側の強い風、地形、建物構造は反映していません。' },
-    earthquake: { what: '拠点周辺で過去数十年に観測された地震による揺れの危険度。', read: 'CSISの後の数字は、この地点の推定烈度です。6度は軽い被害が出始める強さで、色の1段階が烈度1度に当たります。大きな地震は遠くても反映します。', limit: '約50年分の記録だけに基づくため、国の基準GB 18306の設計用の区分よりかなり低く出る都市があります。あわせて同基準を確認してください。1976年7月の唐山地震は、カタログの期間より前のため含みません。長い断層の破壊、地盤、建築基準も反映しないため、大きな断層の近くでは過小になることがあります。' },
+    earthquake: { what: '拠点周辺で1900年以降に観測された地震による揺れの危険度。', read: 'CSISの後の数字は、この地点の推定烈度です。6度は軽い被害が出始める強さで、色の1段階が烈度1度に当たります。大きな地震は遠くても反映します。', limit: '1900年以降の記録だけに基づき、1970年代より前は小さい地震の多くが欠けています。国の基準GB 18306の設計用の区分よりかなり低く出る都市があるため、あわせて同基準を確認してください。長い断層の破壊、地盤、建築基準も反映しないため、大きな断層の近くでは過小になることがあります。' },
   },
   zh: {
     score: '得分', latitude: '纬度', longitude: '经度', labels: { what: '概述', read: '解读', limit: '说明' },
@@ -3478,7 +3498,7 @@ const HAZARD_EXPLAIN_I18N = {
     water: { what: '河流及湖泊泛滥、暴雨后内涝积水及沿海风暴潮造成淹没的风险。三种机制分别评估,取最严重者作为得分。', read: '降雨量为10至100年一遇的24小时雨量。低洼或碗状地形更易积水。气候情景仅用于反映敏感性。', limit: '基于区域尺度数据,不能替代现场勘查及排水、防洪设施的核查。' },
     freeze: { what: '长时间低于冰点及突发寒潮导致管道冻裂、室外设备受损和停产的风险。', read: '得分反映最严重冰冻时段的持续时间与强度,以及强寒潮的出现频率,并考虑该地区冬季是否通常供暖:冬季温和地区的建筑和管道往往未按严寒设防,风险可能相对更高。', limit: '基于区域气候数据,未反映个别场所的保温、供暖和管道防护情况。' },
     typhoon: { what: '场地附近曾经过的热带气旋,按JMA强度等级分类后的风险。', read: '高亮色带表示本地点台风得分的级别,同时反映最大推定风速和受台风影响的次数,因此可能高于括号内的风速等级。重现期根据所有34kt以上的台风影响计算,不区分等级。', limit: '基于历史路径记录和平均风速分布。未反映阵风、移动方向右侧的较强风力、地形与建筑结构。' },
-    earthquake: { what: '场地周边数十年来记录到的地震所带来的地震动风险。', read: 'CSIS后的数字为本地点的推定烈度。6度为开始出现轻微破坏的强度,每一级颜色对应1度。大地震即使距离较远也会计入。', limit: '仅依据约50年的记录,部分城市的结果可能明显低于GB 18306规定的设防水平,请一并核对该标准。1976年7月的唐山地震早于目录起始时间,未计入。未反映长断层破裂、场地土条件及建筑规范,因此大断层附近可能被低估。' },
+    earthquake: { what: '场地周边1900年以来记录到的地震所带来的地震动风险。', read: 'CSIS后的数字为本地点的推定烈度。6度为开始出现轻微破坏的强度,每一级颜色对应1度。大地震即使距离较远也会计入。', limit: '仅依据1900年以来的记录,且1970年代以前的较小地震多有缺失。部分城市的结果可能明显低于GB 18306规定的设防水平,请一并核对该标准。未反映长断层破裂、场地土条件及建筑规范,因此大断层附近可能被低估。' },
   },
 };
 
