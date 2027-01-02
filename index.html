@@ -864,23 +864,32 @@ const NO_DATA_COLOR = '#9AA3AF';
 const HAZARD_GRADIENT = { 0.0: '#3F8F5F', 0.25: '#D9A22C', 0.5: '#D9722C', 0.75: '#C13A2E', 1.0: '#8C1F1F' };
 
 // Bounding box used as a cheap first-pass filter before the coastline polygon test
-const CHINA_LAND_BBOX = { minlat: 18, maxlat: 41, minlon: 97, maxlon: 123 };
+const CHINA_LAND_BBOX = { minlat: 18, maxlat: 54, minlon: 97, maxlon: 135 };
 
 // Rough coastline polygon (mainland China only, Taiwan Strait kept on the mainland side)
 // used to exclude open-water track points that a simple bounding box would still include
 // (e.g. the East China Sea, Yellow Sea, and Bohai Sea). Approximate, for visualization only.
+// 【2027年1月修正】山東半島・遼東半島・渤海・海南島の形が粗く、青島・大連・瀋陽・海口・三亜が
+// 陸地と判定されていなかったため、海岸線を引き直し、海南島を別ポリゴンとして追加した。
 const CHINA_COASTLINE_POLYGON = [
-  [97, 18], [108, 18], [110, 20.2], [112.5, 21.5], [113.6, 22.2], [116.7, 23.4],
-  [118.2, 24.5], [119.6, 24.9], [120.2, 26.0], [120.8, 27.9], [121.6, 29.0],
-  [121.9, 30.8], [122.1, 31.6], [121.0, 32.1], [120.2, 33.3], [119.5, 34.3],
-  [119.0, 35.1], [119.6, 36.0], [120.8, 37.0], [121.6, 37.4], [122.6, 37.8],
-  [121.0, 38.9], [122.5, 40.0], [124.3, 40.0], [126.5, 42.5], [130.5, 46.0],
-  [134.5, 48.5], [131.0, 50.5], [120.0, 53.5], [97, 53.5],
+  [97, 18], [108, 18], [108.2, 21.4], [109.5, 21.3], [109.7, 20.2], [110.6, 20.2], [110.7, 21.2],
+  [112.5, 21.6], [113.6, 21.9], [114.4, 22.2], [116.8, 23.0], [118.3, 24.2], [119.8, 25.2], [120.3, 26.5],
+  [121.1, 27.9], [122.2, 29.3], [122.4, 30.2], [122.1, 31.0], [122.0, 31.8], [121.0, 32.7], [120.5, 33.7],
+  [119.4, 34.8], [119.7, 35.5], [120.5, 35.9], [121.0, 36.4], [122.6, 36.8], [122.8, 37.4], [121.5, 37.7],
+  [120.7, 37.9], [119.8, 37.4], [119.0, 37.4], [119.2, 37.9], [118.2, 38.3], [117.9, 38.9], [119.0, 39.1],
+  [119.9, 39.8], [121.0, 40.7], [121.9, 40.7], [121.9, 40.2], [121.2, 39.5], [121.0, 38.7], [121.9, 38.8],
+  [123.2, 39.5], [124.4, 39.9], [126.0, 40.9], [126.9, 41.6], [128.2, 41.5], [129.0, 42.0], [130.8, 42.4],
+  [131.2, 44.8], [133.1, 45.1], [134.8, 48.4], [131.0, 47.8], [130.6, 48.9], [127.6, 50.3], [120.0, 53.5], [97, 53.5],
+];
+const HAINAN_POLYGON = [
+  [108.5, 19.2], [109.0, 18.3], [109.6, 18.1], [110.2, 18.5], [110.7, 19.2], [111.1, 19.7], [110.8, 20.2], [109.6, 20.1],
 ];
 
 // Ray-casting point-in-polygon test
 function isOnLand(lat, lon) {
-  const poly = CHINA_COASTLINE_POLYGON;
+  return pointInPolygon(CHINA_COASTLINE_POLYGON, lat, lon) || pointInPolygon(HAINAN_POLYGON, lat, lon);
+}
+function pointInPolygon(poly, lat, lon) {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const [xi, yi] = poly[i], [xj, yj] = poly[j];
@@ -933,9 +942,9 @@ const METHODOLOGY = [
   { label: 'Freeze Hazard', color: COLORS.freeze,
     desc: 'Source: NASA POWER daily climate data, 20 winter seasons (Jul 2005 – Jun 2025). Two independent scores are computed and the higher one is used: a sustained-cold score (freezing degree days using daily minimum temperature) and a sudden-cold-snap score (based on CMA cold wave alert tiers, GB/T 20484-2017). The result is then scaled by a heating factor based on annual days with mean temperature ≤5°C: ×1.3 where heating is not called for (<60 days; buildings and pipes generally not built for cold) down to ×0.7 where heating facilities are required (≥90 days, per the GB 50736-2012 criterion), interpolated in between. A climatological estimate, not a forecast.' },
   { label: 'Typhoon Hazard', color: COLORS.typhoonHazard,
-    desc: 'Source: IBTrACS historical typhoon track data. Reflects past storm activity along the China coast, not a forecast.' },
+    desc: 'Source: IBTrACS historical typhoon track data. Wind at a point is estimated with a modified Rankine profile: maximum wind near the center, weakening to 34kt at the recorded 34kt radius (radius of maximum wind per Willoughby et al. 2006). Gusts, storm asymmetry and terrain are not reflected. Past activity, not a forecast.' },
   { label: 'Earthquakes', color: COLORS.earthquake,
-    desc: 'Source: USGS Earthquake Catalog. Historical M5.0+ events across China, updated periodically.' },
+    desc: 'Source: USGS Earthquake Catalog, M5.0+ since September 1976 (the July 1976 Tangshan earthquake is not included). For each event, seismic intensity at the point (China Seismic Intensity Scale, CSIS) is estimated with the regional attenuation relations behind GB 18306-2015, along the major axis; the highest is used. Score steps correspond to CSIS 6, 7, 8 and 9. Regional boundaries and the treatment of deep events are approximations. Not a substitute for the GB 18306 design values.' },
   { label: 'Point Lookup', color: '#5C6675',
     desc: 'A point search (coordinates, or a long-press on the map) evaluates all four hazards at once and shows each hazard level separately (no combined rating — the hazards are different kinds of risk). Elevation is read for the point and its surroundings. The chips on the map only change which hazard is drawn on the map after a search: Select one or more hazard chips to draw them on the map around the point. Nothing is drawn before a search or until a chip is selected.' },
 ];
@@ -1257,7 +1266,7 @@ function typhoonNoDataLabel() {
 // 地震も同様。カタログが無いときに「100km以内に地震なし」と表示してはいけない。
 function earthquakeNoDataLabel() {
   return earthquakeGeojsonCache
-    ? 'No M5.0+ earthquake within 100km'
+    ? 'No recorded M5.0+ earthquake is estimated to have caused felt shaking here'
     : 'Earthquake catalog unavailable — not evaluated';
 }
 let floodGeojsonCacheGlobal = null;
@@ -1411,25 +1420,6 @@ function colorForWeight(w) {
   return '#8C1F1F';
 }
 
-// inLandBbox(陸地・沿岸のみ表示)でフィルタすると軌跡の一部が虫食いになるため、
-// 連続してtrueな区間だけをひとつながりの線として切り出す(そうしないと海上の空白を
-// 直線でショートカットしてしまい、不自然な線になる)。items内の各要素はpredicateで
-// 判定できる値を持つオブジェクトであればよい(座標に限らない汎用ヘルパー)。
-function splitContiguousRuns(items, predicate) {
-  const runs = [];
-  let current = [];
-  items.forEach(item => {
-    if (predicate(item)) {
-      current.push(item);
-    } else {
-      if (current.length >= 2) runs.push(current);
-      current = [];
-    }
-  });
-  if (current.length >= 2) runs.push(current);
-  return runs;
-}
-
 // 台風の軌跡はポリライン(線)で描画する。以前はcircle(暴風域バッファ)+polylineの
 // 半透明な重ね描きだったが、沿岸部のように何十本もの台風の軌跡が同じ場所を通ると、
 // 半透明図形の不透明度が積み重なってべったり単色に潰れる問題があった。その後
@@ -1459,8 +1449,8 @@ const TYPHOON_TIER_LABELS = ['Typhoon', 'Strong Typhoon', 'Very Strong Typhoon',
 // 線形補間で風速を推定する(2026年8月改訂: 台風によって暴風域の大きさが11〜581km、
 // 中央値185kmと大きくばらつくため、一律の固定半径では小型で強い台風・大型で緩い台風を
 // 区別できなかった)。r34_kmが無い地点・台風のみ、フォールバックとして固定半径で判定する。
-const TYPHOON_FALLBACK_RADIUS_KM = 200; // r34_km欠損時のフォールバック(実データ中央値ベース)
-const TYPHOON_PREFILTER_RADIUS_KM = 600; // 安価な絞り込み用(実データの最大r34=581kmをカバー)
+const TYPHOON_FALLBACK_RADIUS_KM = 200; // r34_km欠損時にr34とみなす値(実データの中央値179kmを丸めたもの)
+const TYPHOON_PREFILTER_RADIUS_KM = 600; // 安価な絞り込み用(実データの最大r34=582kmをカバー)
 
 // 2点(lat1,lon1)-(lat2,lon2)を結ぶ線分上で、指定地点(lat,lon)に最も近い点までの距離(km)と、
 // その点が線分のどの位置(t=0で始点、t=1で終点)かを返す。
@@ -1500,66 +1490,86 @@ function closestPointOnSegmentKm(lat, lon, lat1, lon1, lat2, lon2) {
   return { t, distKm: haversineKm(lat, lon, cLat, cLon) };
 }
 
+// ==== 中心からの距離に応じた風速の推定(2027年1月改訂) ====
+// 以前は「34ktの風が届く範囲(r34)の中にいれば、中心の最大風速をそのまま採用」していたため、
+// 中心120ktの台風では290km離れた地点も120ktになり、著しく過大だった。
+// 修正ランキン渦(modified Rankine vortex)で、最大風速半径Rmからr34までべき乗で弱める:
+//   v(r) = Vmax × (Rm / r)^x、 x = ln(Vmax/34) / ln(r34/Rm)   … r = r34 でちょうど34kt
+//   r <= Rm では Vmax のまま(眼の中の弱風は考えない = 安全側)
+// Rm はデータに無いため Willoughby et al. (2006) 式(7a)で推定する:
+//   Rm[km] = 46.4 exp(-0.0155 Vmax[m/s] + 0.0169 緯度)
+// 限界: 進行方向右側の強風、地形・地表粗度、突風は反映しない。式(7a)は飛行高度の風速で作られており、
+// 地上風を入れるとRmはやや大きめ(=風速はやや強め)に出る。
+const KT_TO_MS = 0.514444;
+function typhoonMaxWindRadiusKm(windKt, lat, r34) {
+  const rm = 46.4 * Math.exp(-0.0155 * windKt * KT_TO_MS + 0.0169 * Math.abs(lat));
+  return Math.min(rm, r34 * 0.5); // r34が小さい台風でRmがr34を超えないようにする(社内基準)
+}
+function typhoonWindAtDistance(windKt, r34, lat, distKm) {
+  if (!(windKt > 34) || !(r34 > 0) || distKm > r34) return null;
+  const rm = typhoonMaxWindRadiusKm(windKt, lat, r34);
+  if (distKm <= rm) return windKt;
+  const x = Math.log(windKt / 34) / Math.log(r34 / rm);
+  return windKt * Math.pow(rm / distKm, x);
+}
+// 上の式の逆算: 風速がtargetKt以上になる範囲の半径(km)。地図の帯の幅に使う。
+function typhoonRadiusForWind(windKt, r34, lat, targetKt) {
+  if (!(windKt > 34) || !(r34 > 0) || targetKt > windKt) return 0;
+  if (targetKt <= 34) return r34;
+  const rm = typhoonMaxWindRadiusKm(windKt, lat, r34);
+  const x = Math.log(windKt / 34) / Math.log(r34 / rm);
+  return rm * Math.pow(windKt / targetKt, 1 / x);
+}
+
 // 台風1個分のデータから、指定地点での推定風速(kt)の最大値を求める。
-// 各時刻の地点ごとに、r34_kmがあれば「中心=その時刻の風速、r34地点=34kt」の線形補間、
-// 無ければ固定半径(TYPHOON_FALLBACK_RADIUS_KM)内かどうかの二値判定にフォールバックする。
-// 【2026年8月改訂・その2】上記は観測点(6時間おきの「点」)でしか評価しておらず、地図上に
-// 描画される観測点間の直線(区間)上では一切評価されていなかった。観測点間隔が広い台風では、
-// 地図上は線に近い/線上にあるのに「リスクなし」と判定される矛盾が生じていたため、
-// 区間(2点間)も線分として扱い、区間上の最近接点までの距離で判定するよう拡張した。
-// 【2026年8月改訂・その7】さらに、以前は地点検索側だけ「距離に応じて連続的に減衰」する
-// モデルを使っており、レンダリング側(collectTyphoonSegments)の「区間ごとに一定の帯」
-// というモデルと、そもそも前提が異なっていた。これでは両者が完全一致することは原理的に
-// なく、細かな不一致(片方の観測点の欠損の扱いなど)が起きるたびに個別修正が必要になって
-// いた。地点検索側も typhoonReachRadiusKm() による「帯の中にいるかどうか」の判定に統一し、
-// 地図の帯とロジックレベルで完全に同じ計算を使うようにした。
+// 観測点は6時間おきなので、観測点間の線分上の最近接点で判定し、風速とr34を線形補間する。
+// r34が無い観測点は固定半径(TYPHOON_FALLBACK_RADIUS_KM)をr34とみなす。
+const typhoonStormCache = new WeakMap(); // 台風ごとの経路の範囲と各観測点の値。何度も計算し直さないための保存場所
 function estimateStormWindAt(feature, lat, lon) {
   const coords = feature.geometry.coordinates;
-  const windsKt = feature.properties?.winds_kt;
-  const r34Km = feature.properties?.r34_km;
+  let storm = typhoonStormCache.get(feature);
+  if (!storm) {
+    const windsKt = feature.properties?.winds_kt, r34Km = feature.properties?.r34_km;
+    const bb = [Infinity, -Infinity, Infinity, -Infinity];
+    const pts = coords.map(([x, y], i) => {
+      bb[0] = Math.min(bb[0], x); bb[1] = Math.max(bb[1], x); bb[2] = Math.min(bb[2], y); bb[3] = Math.max(bb[3], y);
+      const w = windsKt && typeof windsKt[i] === 'number' ? windsKt[i] : null;
+      const hasR34 = !!(r34Km && typeof r34Km[i] === 'number' && r34Km[i] > 0);
+      return { w, r34: typhoonReachRadiusKm(w, hasR34 ? r34Km[i] : TYPHOON_FALLBACK_RADIUS_KM, hasR34) };
+    });
+    storm = { bb, pts };
+    typhoonStormCache.set(feature, storm);
+  }
+  const bb = storm.bb;
+  const margin = (TYPHOON_PREFILTER_RADIUS_KM / 111) * 1.5; // degBboxFilterと同じ余裕
+  if (lon < bb[0] - margin || lon > bb[1] + margin || lat < bb[2] - margin || lat > bb[3] + margin) return null;
   const maxWind = feature.properties?.max_wind_kt;
+  const pts = storm.pts;
   let best = null;
-  let anyPointWind = false;
+  const consider = v => { if (v !== null && (best === null || v > best)) best = v; };
 
-  // 各観測点の最低閾値到達半径(レンダリングのcatRadiusと完全に同じ計算)
-  const catRadii = coords.map(([, ], i) => {
-    const w = windsKt && typeof windsKt[i] === 'number' ? windsKt[i] : null;
-    if (w !== null) anyPointWind = true;
-    const hasR34 = !!(r34Km && typeof r34Km[i] === 'number' && r34Km[i] > 0);
-    const r34raw = hasR34 ? r34Km[i] : TYPHOON_FALLBACK_RADIUS_KM;
-    return { w, catR: typhoonReachRadiusKm(w, r34raw, hasR34) };
-  });
-
-  // (1) 観測点そのもの: 距離が観測点自身のcatRadius以内なら、その観測点の風速を採用
+  // (1) 観測点そのもの
   coords.forEach(([flon, flat], i) => {
-    if (!degBboxFilter(lat, lon, flat, flon, TYPHOON_PREFILTER_RADIUS_KM)) return;
-    const { w, catR } = catRadii[i];
-    if (w === null || catR <= 0) return;
-    const dist = haversineKm(lat, lon, flat, flon);
-    if (dist <= catR && (best === null || w > best)) best = w;
+    if (pts[i].w === null || !degBboxFilter(lat, lon, flat, flon, TYPHOON_PREFILTER_RADIUS_KM)) return;
+    consider(typhoonWindAtDistance(pts[i].w, pts[i].r34, flat, haversineKm(lat, lon, flat, flon)));
   });
-
-  // (2) 観測点"間"(区間): レンダリングと同じく、区間の両端のcatRadiusを線形補間した
-  // 「帯の幅」の中に入っているかどうかで判定する。風速側も同様に、両端の値が
-  // 揃っていれば線形補間、片方だけならその値を区間全体の一定値として使う
-  // (レンダリングのsegWindフォールバックと同じ規則)。
+  // (2) 観測点間。片方の風速が欠損(34kt未満)なら、残る側の風速を使い、範囲だけを0へ狭める。
   for (let i = 0; i < coords.length - 1; i++) {
     const [flon1, flat1] = coords[i], [flon2, flat2] = coords[i + 1];
     if (!degBboxFilter(lat, lon, flat1, flon1, TYPHOON_PREFILTER_RADIUS_KM) &&
         !degBboxFilter(lat, lon, flat2, flon2, TYPHOON_PREFILTER_RADIUS_KM)) continue;
-    const p1 = catRadii[i], p2 = catRadii[i + 1];
-    if (p1.w === null && p2.w === null) continue; // 両方欠損なら評価不能
+    const p1 = pts[i], p2 = pts[i + 1];
+    if (p1.w === null && p2.w === null) continue;
     const { t, distKm } = closestPointOnSegmentKm(lat, lon, flat1, flon1, flat2, flon2);
-    const catT = p1.catR + t * (p2.catR - p1.catR); // 帯の幅をtで線形補間(レンダリングと同一)
-    if (distKm > catT) continue; // 帯の外
     const wT = (p1.w !== null && p2.w !== null) ? p1.w + t * (p2.w - p1.w) : (p1.w !== null ? p1.w : p2.w);
-    if (wT !== null && (best === null || wT > best)) best = wT;
+    consider(typhoonWindAtDistance(wT, p1.r34 + t * (p2.r34 - p1.r34), flat1 + t * (flat2 - flat1), distKm));
   }
-
-  // winds_kt自体が無い古い形式のデータ(台風全体で1つの最大風速のみ)は、固定半径のみで判定
-  if (!anyPointWind && typeof maxWind === 'number') {
-    const near = coords.some(([flon, flat]) => degBboxFilter(lat, lon, flat, flon, TYPHOON_FALLBACK_RADIUS_KM) && haversineKm(lat, lon, flat, flon) <= TYPHOON_FALLBACK_RADIUS_KM);
-    if (near) best = maxWind;
+  // winds_kt自体が無い古い形式のデータ(台風全体で1つの最大風速のみ)
+  if (!pts.some(q => q.w !== null) && typeof maxWind === 'number') {
+    coords.forEach(([flon, flat]) => {
+      if (!degBboxFilter(lat, lon, flat, flon, TYPHOON_FALLBACK_RADIUS_KM)) return;
+      consider(typhoonWindAtDistance(maxWind, TYPHOON_FALLBACK_RADIUS_KM, flat, haversineKm(lat, lon, flat, flon)));
+    });
   }
   return best;
 }
@@ -1593,22 +1603,33 @@ function typhoonWindToTierRatio(windKt) {
   return { tier, ratio: (tier + within) / n };
 }
 
-// r34_km(34kt=トロピカルストーム相当が届く範囲)を、そのまま「台風ハザードとして
-// 表示する範囲」の幅として使う。改訂その8でJMA基準に切り替え、最低階級の下限
-// (TYPHOON_CATEGORY_BOUNDS_KT[0])を34ktにしたことで、この下限はr34の定義(34kt到達点)
-// そのものと一致するようになった。そのため下記の減衰式で距離を逆算すると、
-// MIN_KT=34の場合は d = r34 × (1 - 0/(w-34)) = r34 となり、常にr34そのものが
-// 返る(距離補間が実質不要になった、Saffir-Simpson基準だった頃の名残の計算式だが、
-// 別の閾値に変更した場合にも対応できるよう汎用のまま残してある)。
-// r34欠損時(フォールバック)は距離減衰が無い(200km以内は一律w)前提のため、
-// w>=最低閾値なら200km、それ未満なら0という単純な二値になる。
+// 台風ハザードの対象にする範囲(km)。最低階級の下限34kt = r34の定義なので、r34そのもの。
 function typhoonReachRadiusKm(w, r34, hasR34) {
-  const MIN_KT = TYPHOON_CATEGORY_BOUNDS_KT[0]; // 34(JMA「台風」の下限)
-  if (typeof w !== 'number') return 0;
-  if (!hasR34) return w >= MIN_KT ? TYPHOON_FALLBACK_RADIUS_KM : 0;
-  if (w <= 34) return 0; // 中心ですら34kt以下なら、r34内のどこにも最低閾値は存在しない
-  const d = r34 * (1 - (MIN_KT - 34) / (w - 34));
-  return Math.max(0, Math.min(r34, d));
+  if (typeof w !== 'number' || w <= 34) return 0;
+  return hasR34 ? r34 : TYPHOON_FALLBACK_RADIUS_KM;
+}
+
+// スコア(0〜1)から風速(kt)への逆変換。typhoonWindToTierRatio の逆。地図の色の境界に使う。
+function typhoonRatioToWind(ratio) {
+  const B = TYPHOON_CATEGORY_BOUNDS_KT, n = B.length;
+  const tier = Math.min(n - 1, Math.floor(ratio * n));
+  const upper = tier < n - 1 ? B[tier + 1] : B[tier] + 30;
+  return B[tier] + (ratio * n - tier) * (upper - B[tier]);
+}
+
+// 海上を通過した台風でも、強風域が陸地にかかる区間は地図に描く。
+function typhoonSegmentAffectsLand(a, b) {
+  return [a, b].some(q => {
+    if (inLandBbox(q.lat, q.lon)) return true;
+    if (!(q.catRadius > 0)) return false;
+    for (let deg = 0; deg < 360; deg += 30) {
+      for (const f of [0.5, 1]) {
+        const [la, lo] = destinationPoint(q.lat, q.lon, deg, q.catRadius * f);
+        if (inLandBbox(la, lo)) return true;
+      }
+    }
+    return false;
+  });
 }
 
 function collectTyphoonSegments(coords, windsKt, r34Km, fallbackTierRatio, segments) {
@@ -1618,21 +1639,18 @@ function collectTyphoonSegments(coords, windsKt, r34Km, fallbackTierRatio, segme
     const r34 = hasR34 ? r34Km[i] : TYPHOON_FALLBACK_RADIUS_KM;
     return { lat, lon, wind, catRadius: typhoonReachRadiusKm(wind, r34, hasR34) };
   });
-  const runs = splitContiguousRuns(items, item => inLandBbox(item.lat, item.lon));
-  runs.forEach(run => {
-    for (let i = 0; i < run.length - 1; i++) {
-      const a = run[i], b = run[i + 1];
-      let segWind;
-      if (typeof a.wind === 'number' && typeof b.wind === 'number') segWind = (a.wind + b.wind) / 2;
-      else if (typeof a.wind === 'number') segWind = a.wind;
-      else if (typeof b.wind === 'number') segWind = b.wind;
-      else segWind = null;
-      const tr = segWind !== null ? typhoonWindToTierRatio(segWind) : fallbackTierRatio;
-      // 最低閾値(JMA「台風」の下限、34kt)未満の区間は台風ハザードとして描画しない
-      if (!tr) continue;
-      segments.push({ a, b, ratio: tr.ratio });
-    }
-  });
+  for (let i = 0; i < items.length - 1; i++) {
+    const a = items[i], b = items[i + 1];
+    let segWind;
+    if (typeof a.wind === 'number' && typeof b.wind === 'number') segWind = (a.wind + b.wind) / 2;
+    else if (typeof a.wind === 'number') segWind = a.wind;
+    else if (typeof b.wind === 'number') segWind = b.wind;
+    else segWind = null;
+    const tr = segWind !== null ? typhoonWindToTierRatio(segWind) : fallbackTierRatio;
+    // 最低閾値(JMA「台風」の下限、34kt)未満の区間は台風ハザードとして描画しない
+    if (!tr || !typhoonSegmentAffectsLand(a, b)) continue;
+    segments.push({ a, b, wind: segWind, ratio: tr.ratio });
+  }
 }
 
 async function buildTyphoonHazard() {
@@ -1678,22 +1696,29 @@ async function buildTyphoonHazard() {
   // 区間の中点で地点検索と同じ typhoonFrequencyWeightAt() を呼び、頻度重み
   // (×1.0〜1.5)を掛けてから、地点検索と同じJMA4階級の配色(TYPHOON_TIER_COLORS)
   // で塗る。全区間×全台風の頻度計算のため、初回描画時にまとめて1回だけ実行する。
-  segments.sort((s1, s2) => s1.ratio - s2.ratio);
+  // 【2027年1月改訂】1区間を1色で塗ると、外縁まで中心と同じ強さに見えてしまう。距離による減衰と
+  // 頻度重みの両方を反映し、地点検索と同じ階級になる範囲ごとに、外側から内側へ帯を重ねる。
+  const bands = [];
   segments.forEach(seg => {
     const midLat = (seg.a.lat + seg.b.lat) / 2, midLon = (seg.a.lon + seg.b.lon) / 2;
     const freq = typhoonFrequencyWeightAt(midLat, midLon);
-    const adjustedRatio = Math.min(1, seg.ratio * freq.weight);
-    const tier = Math.min(TYPHOON_TIER_COLORS.length - 1, Math.floor(adjustedRatio * TYPHOON_TIER_COLORS.length));
-    const segColor = TYPHOON_TIER_COLORS[tier];
+    const n = TYPHOON_TIER_COLORS.length;
+    for (let tier = 0; tier < n; tier++) {
+      const targetKt = typhoonRatioToWind(tier / n / freq.weight);
+      const radius = q => q.catRadius > 0 ? typhoonRadiusForWind(typeof q.wind === 'number' ? q.wind : seg.wind, q.catRadius, q.lat, targetKt) : 0;
+      const ra = radius(seg.a), rb = radius(seg.b);
+      if (ra <= 0 && rb <= 0) break;
+      bands.push({ seg, tier, ra, rb });
+    }
+  });
+  bands.sort((x, y) => x.tier - y.tier);
+  bands.forEach(({ seg, tier, ra, rb }) => {
+    const color = TYPHOON_TIER_COLORS[tier];
     const brg = bearingDeg(seg.a.lat, seg.a.lon, seg.b.lat, seg.b.lon);
-    const perpL = brg - 90, perpR = brg + 90;
-    const aL = destinationPoint(seg.a.lat, seg.a.lon, perpL, seg.a.catRadius);
-    const aR = destinationPoint(seg.a.lat, seg.a.lon, perpR, seg.a.catRadius);
-    const bL = destinationPoint(seg.b.lat, seg.b.lon, perpL, seg.b.catRadius);
-    const bR = destinationPoint(seg.b.lat, seg.b.lon, perpR, seg.b.catRadius);
+    const aL = destinationPoint(seg.a.lat, seg.a.lon, brg - 90, ra), aR = destinationPoint(seg.a.lat, seg.a.lon, brg + 90, ra);
+    const bL = destinationPoint(seg.b.lat, seg.b.lon, brg - 90, rb), bR = destinationPoint(seg.b.lat, seg.b.lon, brg + 90, rb);
     L.polygon([aL, bL, bR, aR], {
-      color: segColor, weight: 1, opacity: 0.35,
-      fillColor: segColor, fillOpacity: 0.28,
+      color, weight: 1, opacity: 0.35, fillColor: color, fillOpacity: 0.28,
     }).addTo(layerGroups.typhoonHazard);
   });
 }
@@ -2593,36 +2618,50 @@ function degBboxFilter(lat, lon, flat, flon, radiusKm) {
   return Math.abs(lat - flat) <= degMargin && Math.abs(lon - flon) <= degMargin;
 }
 
-// 地震: 周辺100km以内の地震のうち、マグニチュードと震源距離を組み合わせた実効的な
-// 危険度が最大のものを判定に使う。以前は「100km以内の最大マグニチュード」を二値判定
-// (圏内/圏外)していたため、5km先のM6.0も95km先のM6.0も同じ扱いになっていた。
-// 震源距離に応じて線形減衰させる(100kmでゼロ)方式を採用した。
-// マグニチュード側はM5.0=0.1(下限)、M7.5以上=1.0となるよう2乗カーブで正規化している。
-// 【2026年8月改訂】以前は単純な線形正規化(M5.0=0.0)だったため、震源距離が0kmでも
-// M5.0ちょうどの地震は必ずeffective=0(距離減衰も無意味化)になり、「M5.0+」を謳う
-// バッジ文言と矛盾していた。2乗カーブへの変更は副作用として、M6.5以上の高マグニチュード
-// 帯の刻みをより強調する効果もある(地震のエネルギーは指数的に増えるため、線形正規化だと
-// 低マグニチュード側の刻みが相対的に粗く感じられる問題があった)。
+// 地震(2027年1月改訂): 過去の各地震がこの地点にもたらした震度(中国地震烈度)を推定し、最大値で評価する。
+// 以前は震源から100kmで影響をゼロにする独自の重みだったため、2008年汶川地震(M7.9)でも
+// 81km離れた成都が0.19(Low)になるなど、大きな地震を著しく過小評価していた。
+//
+// 減衰式は中国地震動参数区画図 GB 18306-2015 の基礎資料にある分区別の烈度減衰関係(俞言祥ほか2013):
+//   I = A + B·M + C·lg(R + R0)   (R: 震央距離km、標準偏差は約0.6)
+// 楕円の長軸(断層方向)の式を使う。断層の向きはデータに無いため、安全側の長軸をとる。
+// 分区の境界は原典の図を数値で入手できないため、震央の経緯度による近似(社内基準)。
+// 深い地震は式の対象外で過大になるため、30kmより深い分を距離に加える(社内基準)。
+// 限界: 震央を点として扱うため、長い断層に沿った強い揺れ(汶川地震の北川など)は過小になる。
+const EQ_ATTENUATION = {
+  xinjiang:  { A: 5.6018, B: 1.4347, C: -4.4899, R0: 25 }, // 新疆区
+  southwest: { A: 6.4580, B: 1.2746, C: -4.4709, R0: 25 }, // 西南区(青藏区)
+  east:      { A: 5.7123, B: 1.3626, C: -4.2903, R0: 25 }, // 東部強震区(中強地震区も同じ式で代用)
+};
+const EQ_PREFILTER_KM = 700; // これより遠い地震は、カタログ最大のM7.9でも烈度4台前半以下
+function earthquakeZone(lat, lon) {
+  if (lon >= 105) return EQ_ATTENUATION.east;
+  return (lon < 97 && lat >= 37) ? EQ_ATTENUATION.xinjiang : EQ_ATTENUATION.southwest;
+}
+function estimatedIntensity(mag, distKm, depthKm, zone) {
+  const extraDepth = Math.max(0, (typeof depthKm === 'number' ? depthKm : 0) - 30);
+  const rEff = Math.sqrt(distKm * distKm + extraDepth * extraDepth);
+  return zone.A + zone.B * mag + zone.C * Math.log10(rEff + zone.R0);
+}
+// 烈度とスコアの対応: 5度以下=0、6度=0.2、7度=0.4、8度=0.6、9度=0.8、10度以上=1。
+// 色の5段階の境目が、烈度6・7・8・9度(中国の耐震設計で使う設防烈度の区分)に一致する。
 function earthquakeRiskInfo(lat, lon) {
   if (!earthquakeGeojsonCache) return null;
-  let best = null; // { mag, dist, effective }
+  let best = null; // { mag, dist, intensity }
   earthquakeGeojsonCache.features.forEach(f => {
     const [flon, flat] = f.geometry.coordinates;
-    if (!degBboxFilter(lat, lon, flat, flon, 100)) return; // 先に安価な絞り込み
+    if (!degBboxFilter(lat, lon, flat, flon, EQ_PREFILTER_KM)) return; // 先に安価な絞り込み
     const mag = f.properties?.mag;
     if (typeof mag !== 'number') return;
     const dist = haversineKm(lat, lon, flat, flon);
-    if (dist > 100) return;
-    const falloff = Math.max(0, 1 - dist / 100);
-    const magRatioLinear = Math.min(1, Math.max(0, (mag - 5.0) / 2.5));
-    const magRatio = Math.max(0.1, Math.pow(magRatioLinear, 2));
-    const effective = magRatio * falloff;
-    if (!best || effective > best.effective) best = { mag, dist, effective };
+    const intensity = estimatedIntensity(mag, dist, f.properties?.depth_km, earthquakeZone(flat, flon));
+    if (!best || intensity > best.intensity) best = { mag, dist, intensity };
   });
-  // 100km境界付近のごく微弱な値はノイズとして扱い、「データなし」と同様に無視する
-  if (!best || best.effective <= 0.01) return null;
-  const tier = Math.min(4, Math.floor(best.effective * 5));
-  return { tier, ratio: best.effective, color: EARTHQUAKE_TIER_COLORS[tier], valueLabel: `M${best.mag.toFixed(1)}, ${Math.round(best.dist)}km` };
+  if (!best || best.intensity < 3) return null; // 有感の下限付近。これ未満は影響なしとして扱う
+  const ratio = Math.min(1, Math.max(0, (best.intensity - 5) / 5));
+  const tier = Math.min(4, Math.floor(ratio * 5 + 1e-9));
+  return { tier, ratio, intensity: best.intensity, color: EARTHQUAKE_TIER_COLORS[tier],
+    valueLabel: `M${best.mag.toFixed(1)}, ${Math.round(best.dist)}km, CSIS ~${best.intensity.toFixed(1)}` };
 }
 function earthquakeTileColor(lat, lon) {
   const info = earthquakeRiskInfo(lat, lon);
@@ -3390,20 +3429,20 @@ let reportLocAutoFilled = false; // Location 1が検索地点からの自動入�
 // rptWaterMechChips)で表現するため、説明文からは詳細を割愛している。
 const HAZARD_DESCRIPTIONS_I18N = {
   en: {
-    earthquake: 'USGS catalog, M5.0+, 1976 to present. Weighted by magnitude and distance within 100km; strongest effective influence shown.',
-    typhoon: 'IBTrACS best-track data. The strongest estimated wind affecting this point is shown with its JMA class.',
+    earthquake: 'USGS catalog, M5.0+, Sep 1976 to present. Shaking at the site (China Seismic Intensity Scale, CSIS) is estimated for each event with the GB 18306-2015 attenuation relations; the strongest is shown.',
+    typhoon: 'IBTrACS best-track data. The strongest estimated wind at this point, weakening with distance from the storm center, is shown with its JMA class.',
     water: 'Highest of three mechanisms is shown:',
     freeze: 'Source: NASA POWER daily climate data, Jul 2005 – Jun 2025 (20 winter seasons), combined with CMA cold-wave classes.',
   },
   ja: {
-    earthquake: 'USGS地震カタログ(M5.0以上、1976年〜)。周辺100km以内の地震をマグニチュードと距離で重み付けし、最も影響の大きい値を表示。',
-    typhoon: 'IBTrACSのベストトラックデータ。この地点に影響した推定風速の最大値を、JMA階級とともに表示。',
+    earthquake: 'USGS地震カタログ(M5.0以上、1976年9月〜)。GB 18306-2015の減衰式で、各地震によるこの地点の揺れ(中国地震烈度、CSIS)を推定し、最大値を表示。',
+    typhoon: 'IBTrACSのベストトラックデータ。中心から離れるほど弱まる風速分布で、この地点の風速を推定し、最大値をJMA階級とともに表示。',
     water: '3つの機構のうち最も深刻な値を表示:',
     freeze: '出典:NASA POWER日次気候データ(2005年7月〜2025年6月、20シーズン)、中国気象局の寒潮階級を併用。',
   },
   zh: {
-    earthquake: '基于USGS地震目录(M5.0以上,1976年至今)。对100公里范围内的地震按震级与距离加权,显示影响最大的数值。',
-    typhoon: '基于IBTrACS最佳路径数据。显示影响本地点的最大推定风速及其JMA等级。',
+    earthquake: '基于USGS地震目录(M5.0以上,1976年9月至今)。采用GB 18306-2015的衰减关系推定各次地震在本地点的烈度(CSIS),显示最大值。',
+    typhoon: '基于IBTrACS最佳路径数据。按风速随距中心距离衰减的分布推定本地点风速,显示最大值及其JMA等级。',
     water: '显示三种机制中最严重的数值:',
     freeze: '数据来源:NASA POWER逐日气候数据(2005年7月至2025年6月,共20个冬季),并结合中国气象局寒潮等级。',
   },
@@ -3418,8 +3457,8 @@ const HAZARD_EXPLAIN_I18N = {
     sub: { water: 'River / lake · Heavy rain · Storm surge', freeze: 'Sub-zero spells · Cold waves', typhoon: 'Tropical cyclones · JMA scale', earthquake: 'Ground shaking · Seismic history' },
     water: { what: 'Exposure to flooding from rivers and lakes, ponding after heavy rain, and coastal storm surge. The three are assessed separately and the most severe one sets the score.', read: 'Rainfall figures show the 24-hour rain expected once in 10 to 100 years. Low-lying or bowl-shaped ground raises the chance of water collecting. Warming scenarios show sensitivity only.', limit: 'Based on regional-scale data. It does not replace a site survey or a review of drainage and flood defences.' },
     freeze: { what: 'Exposure to long sub-zero spells and sudden cold snaps that can burst pipes, damage outdoor equipment and interrupt operations.', read: 'The score reflects how long and how intense the worst freezing spells are, and how often severe cold waves occur. It also considers whether the region normally has winter heating: a mild-winter region can be hit harder because buildings and pipes are rarely built for deep cold.', limit: 'Regional climate data. Local insulation, heating and pipe protection are not reflected.' },
-    typhoon: { what: 'Exposure to tropical cyclones that have passed near the site, grouped by the JMA intensity scale.', read: 'The highlighted band is the class of this site’s typhoon score, which reflects both the strongest estimated wind and how often storms have affected the site. It can therefore be higher than the wind class shown in brackets. The return period counts all typhoon-strength (34kt+) impacts, whatever their class.', limit: 'Based on historical tracks. Actual wind at the site also depends on terrain and building structure.' },
-    earthquake: { what: 'Exposure to ground shaking from earthquakes recorded around the site over several decades.', read: 'Nearby events are weighted by size and distance, so large, close earthquakes count most. The score is a relative indicator, not a seismic-intensity or loss estimate.', limit: 'Soil conditions, building codes and faults not yet in the catalogue are not reflected.' },
+    typhoon: { what: 'Exposure to tropical cyclones that have passed near the site, grouped by the JMA intensity scale.', read: 'The highlighted band is the class of this site’s typhoon score, which reflects both the strongest estimated wind and how often storms have affected the site. It can therefore be higher than the wind class shown in brackets. The return period counts all typhoon-strength (34kt+) impacts, whatever their class.', limit: 'Based on historical tracks and an average wind profile. Gusts, the stronger right-hand side of the storm, terrain and building structure are not reflected.' },
+    earthquake: { what: 'Exposure to ground shaking from earthquakes recorded around the site over several decades.', read: 'The number after CSIS is the estimated intensity at the site: 6 is the onset of slight damage, and each color step is one degree. Large earthquakes count even when they are far away.', limit: 'Based on about 50 years of records only, so the level can be well below the seismic design level in GB 18306; check that standard as well. The July 1976 Tangshan earthquake predates the catalogue. Long fault ruptures, soil conditions and building codes are not reflected, so shaking close to a major fault can be underestimated.' },
   },
   ja: {
     score: 'スコア', latitude: '緯度', longitude: '経度', labels: { what: '概要', read: '見方', limit: '留意点' },
@@ -3428,8 +3467,8 @@ const HAZARD_EXPLAIN_I18N = {
     sub: { water: '河川・湖・豪雨・高潮', freeze: '氷点下の持続・寒波', typhoon: '熱帯低気圧・JMA階級', earthquake: '地震動・観測履歴' },
     water: { what: '河川・湖の氾濫、豪雨後の内水(冠水)、沿岸の高潮による浸水の危険度。3つの機構を個別に評価し、最も深刻なものをスコアとします。', read: '降雨量は、10〜100年に一度想定される24時間雨量です。低地や窪地では水が溜まりやすくなります。気候シナリオは感度を示す参考値です。', limit: '広域データに基づく評価です。現地調査や排水・防水設備の確認の代わりにはなりません。' },
     freeze: { what: '長く続く氷点下や急な寒波により、配管の破裂、屋外設備の損傷、操業停止が起こる危険度。', read: '最悪クラスの凍結期間の長さと強さ、強い寒波の頻度を反映します。冬に暖房が通常使われる地域かどうかも考慮し、冬が温暖な地域は建物・配管が寒さに備えていないことが多いため、相対的に高くなる場合があります。', limit: '広域の気候データに基づきます。個別の断熱・暖房・配管保護の状況は反映されません。' },
-    typhoon: { what: '拠点の近くを通過した熱帯低気圧の強さを、JMA階級で分類した危険度。', read: '強調表示された帯は、この地点の台風スコアの区分です。推定風速の最大値と、台風の影響を受けた回数の両方を反映するため、かっこ内の風速の階級より上になることがあります。再現期間は、階級を問わず34kt以上の台風の影響すべてから算出します。', limit: '過去の進路記録に基づきます。実際の風速は地形や建物構造にも左右されます。' },
-    earthquake: { what: '拠点周辺で過去数十年に観測された地震による揺れの危険度。', read: '周辺の地震を規模と距離で重み付けし、大きく近い地震ほど強く反映します。相対的な指標であり、震度や損害額の推定ではありません。', limit: '地盤条件、建築基準、カタログ未記載の断層は反映されません。' },
+    typhoon: { what: '拠点の近くを通過した熱帯低気圧の強さを、JMA階級で分類した危険度。', read: '強調表示された帯は、この地点の台風スコアの区分です。推定風速の最大値と、台風の影響を受けた回数の両方を反映するため、かっこ内の風速の階級より上になることがあります。再現期間は、階級を問わず34kt以上の台風の影響すべてから算出します。', limit: '過去の進路記録と平均的な風速分布に基づきます。突風、進行方向右側の強い風、地形、建物構造は反映していません。' },
+    earthquake: { what: '拠点周辺で過去数十年に観測された地震による揺れの危険度。', read: 'CSISの後の数字は、この地点の推定烈度です。6度は軽い被害が出始める強さで、色の1段階が烈度1度に当たります。大きな地震は遠くても反映します。', limit: '約50年分の記録だけに基づくため、国の基準GB 18306の設計用の区分よりかなり低く出る都市があります。あわせて同基準を確認してください。1976年7月の唐山地震は、カタログの期間より前のため含みません。長い断層の破壊、地盤、建築基準も反映しないため、大きな断層の近くでは過小になることがあります。' },
   },
   zh: {
     score: '得分', latitude: '纬度', longitude: '经度', labels: { what: '概述', read: '解读', limit: '说明' },
@@ -3438,8 +3477,8 @@ const HAZARD_EXPLAIN_I18N = {
     sub: { water: '河湖·暴雨·风暴潮', freeze: '持续低温·寒潮', typhoon: '热带气旋·JMA等级', earthquake: '地震动·历史记录' },
     water: { what: '河流及湖泊泛滥、暴雨后内涝积水及沿海风暴潮造成淹没的风险。三种机制分别评估,取最严重者作为得分。', read: '降雨量为10至100年一遇的24小时雨量。低洼或碗状地形更易积水。气候情景仅用于反映敏感性。', limit: '基于区域尺度数据,不能替代现场勘查及排水、防洪设施的核查。' },
     freeze: { what: '长时间低于冰点及突发寒潮导致管道冻裂、室外设备受损和停产的风险。', read: '得分反映最严重冰冻时段的持续时间与强度,以及强寒潮的出现频率,并考虑该地区冬季是否通常供暖:冬季温和地区的建筑和管道往往未按严寒设防,风险可能相对更高。', limit: '基于区域气候数据,未反映个别场所的保温、供暖和管道防护情况。' },
-    typhoon: { what: '场地附近曾经过的热带气旋,按JMA强度等级分类后的风险。', read: '高亮色带表示本地点台风得分的级别,同时反映最大推定风速和受台风影响的次数,因此可能高于括号内的风速等级。重现期根据所有34kt以上的台风影响计算,不区分等级。', limit: '基于历史路径记录,实际风力还取决于地形与建筑结构。' },
-    earthquake: { what: '场地周边数十年来记录到的地震所带来的地震动风险。', read: '按震级与距离对周边地震加权,近而强的地震影响最大。该得分为相对指标,并非烈度或损失估算。', limit: '未反映土壤条件、建筑规范及目录中尚未记录的断层。' },
+    typhoon: { what: '场地附近曾经过的热带气旋,按JMA强度等级分类后的风险。', read: '高亮色带表示本地点台风得分的级别,同时反映最大推定风速和受台风影响的次数,因此可能高于括号内的风速等级。重现期根据所有34kt以上的台风影响计算,不区分等级。', limit: '基于历史路径记录和平均风速分布。未反映阵风、移动方向右侧的较强风力、地形与建筑结构。' },
+    earthquake: { what: '场地周边数十年来记录到的地震所带来的地震动风险。', read: 'CSIS后的数字为本地点的推定烈度。6度为开始出现轻微破坏的强度,每一级颜色对应1度。大地震即使距离较远也会计入。', limit: '仅依据约50年的记录,部分城市的结果可能明显低于GB 18306规定的设防水平,请一并核对该标准。1976年7月的唐山地震早于目录起始时间,未计入。未反映长断层破裂、场地土条件及建筑规范,因此大断层附近可能被低估。' },
   },
 };
 
@@ -3606,7 +3645,7 @@ const RPT_I18N = {
       water: `${tier} water hazard (${value})`,
       freeze: `${tier} freeze hazard (${value})`,
     }[kind]),
-    noDataEq: 'No M5.0+ earthquake within 100km',
+    noDataEq: 'No recorded M5.0+ earthquake is estimated to have caused felt shaking here',
     eqUnavailable: 'Earthquake catalog unavailable — not evaluated',
     eqWarning: 'Warning: the earthquake catalog could not be loaded, so earthquake hazard was not evaluated. This does not mean the hazard is low.',
     noDataFreeze: 'No freeze hazard data nearby',
@@ -3644,7 +3683,7 @@ const RPT_I18N = {
       water: `水害ハザード:${tier}(${value})`,
       freeze: `凍結ハザード:${tier}(${value})`,
     }[kind]),
-    noDataEq: '半径100km以内にM5.0以上の地震なし',
+    noDataEq: '記録上、この地点で有感と推定されるM5.0以上の地震なし',
     eqUnavailable: '地震カタログを取得できないため未評価',
     eqWarning: '警告:地震カタログを取得できなかったため、地震ハザードは評価していません。危険度が低いという意味ではありません。',
     noDataFreeze: '周辺に凍結ハザードデータなし',
@@ -3682,7 +3721,7 @@ const RPT_I18N = {
       water: `水灾灾害等级:${tier}(${value})`,
       freeze: `冻结灾害等级:${tier}(${value})`,
     }[kind]),
-    noDataEq: '100公里范围内无M5.0以上地震',
+    noDataEq: '根据目录推定,无M5.0以上地震在本地点造成有感震动',
     eqUnavailable: '无法获取地震目录,未评估',
     eqWarning: '警告:无法获取地震目录,因此未评估地震风险。这并不表示风险较低。',
     noDataFreeze: '附近无冻结灾害数据',
