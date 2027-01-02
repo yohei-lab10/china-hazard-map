@@ -1160,8 +1160,8 @@ function updateLegend() {
   // 検索結果のボタンを操作すれば、水害タイルの色も同時に変わる。
   const climateNote = l.key === 'waterHazard' ? `
       <div style="color:var(--text-faint); font-size:10.5px; margin-top:3px;">
-        Rainfall projected using IPCC AR6 Clausius-Clapeyron scaling (+7%/°C). The Water Hazard score
-        shown in point search and PDF reports always uses current-climate observations.
+        Climate scenarios scale rainfall by +7%/°C (IPCC AR6, Clausius-Clapeyron). The scenario you select
+        changes the point-search score and the map colors. The headline score in PDF reports always uses the current climate.
       </div>` : '';
   const unavailable = (l.key === 'typhoonHazard' && typhoonDataUnavailable) ? '' : `<div style="margin-bottom:6px;">
       <strong>${l.label}:</strong>${range} ${l.note}
@@ -1177,7 +1177,6 @@ function updateLegend() {
 // 以前は地点検索側にだけラジオボタンがあり、後から地図側にも別の状態変数で追加した
 // ところ、見た目が同じ2つの独立したコントロールに見えてしまっていた。
 function setClimateScenario(w) {
-  console.log('[climate-debug] setClimateScenario called with w=' + w, 'lastQueriedLatLon=', lastQueriedLatLon);
   mapRainfallWarming = w;
   renderWaterHeatmap(mapRainfallWarming);
   updateLegend();
@@ -1251,9 +1250,15 @@ let typhoonDataUnavailable = false;
 
 // 台風の評価が出せないときのラベル。「データが無い」と「実績が無い」を必ず書き分ける。
 function typhoonNoDataLabel() {
-  return typhoonDataUnavailable
+  return !typhoonGeojsonCacheGlobal
     ? 'Typhoon data unavailable — not evaluated'
     : 'No typhoon (34kt+) impact at this point';
+}
+// 地震も同様。カタログが無いときに「100km以内に地震なし」と表示してはいけない。
+function earthquakeNoDataLabel() {
+  return earthquakeGeojsonCache
+    ? 'No M5.0+ earthquake within 100km'
+    : 'Earthquake catalog unavailable — not evaluated';
 }
 let floodGeojsonCacheGlobal = null;
 
@@ -1301,10 +1306,16 @@ async function loadEarthquakes() {
   }
 
   // Fallback: live last-30-days query, used only until the backfilled file exists
-  // 【2026年9月】このフォールバックに落ちると評価の土台が50年分から30日分になる。
-  // 実データではあるが、地震ハザードは著しく低く出る。レポートに明示する。
+  // 【2026年12月修正】直近30日の地震は地図のマーカーにだけ使い、評価には使わない
+  // (50年分の代わりにならないため)。評価は「未評価」と表示する。
+  // USGSへの接続が遅くても地点検索を待たせないよう、ここでは完了を待たない。
   earthquakeFallbackLive = true;
-  dataRanges.earthquake = 'last 30 days only (pre-generated catalog unavailable)';
+  dataRanges.earthquake = 'not evaluated (catalog unavailable)';
+  updateLegend();
+  loadEarthquakesLive();
+}
+
+async function loadEarthquakesLive() {
   try {
     const url = 'https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&starttime=' +
       new Date(Date.now() - 30 * 86400000).toISOString().slice(0,10) +
@@ -2230,8 +2241,10 @@ let coastlinePointsIndex = null; // Map<"latCell_lonCell", [[lon,lat],...]>
 const COAST_INDEX_CELL_DEG = 0.25;
 
 function buildCoastlineIndex(points) {
+  // 【2026年12月修正】取得に失敗したときは空の索引ではなく null を返す。空の索引を返すと
+  // surgeScoreAt() が「海岸から遠い = 高潮 0」と判定し、評価不能が安全に見えていた。
+  if (!points) return null;
   const index = new Map();
-  if (!points) return index;
   points.forEach(([lon, lat]) => {
     const key = `${Math.floor(lat / COAST_INDEX_CELL_DEG)}_${Math.floor(lon / COAST_INDEX_CELL_DEG)}`;
     if (!index.has(key)) index.set(key, []);
@@ -2333,9 +2346,15 @@ function waterCaveatText(missing) {
   // 「観測範囲外」と「取得失敗」を文言で断定し分けられない(rainfallIntensityScore は
   // どちらでも null を返す)ため、原因を決めつけず "no data" と書く。
   if (hasMissing) parts.push(`${missing.join(', ')} (no data)`);
+  // 【2026年12月追加】河川・湖の片方だけが欠けると外水氾濫は残った側だけで計算される。
+  // 数値は出るため missing には入らないので、ここで明示する(両方欠けた場合は missing 側に出る)。
+  const noRivers = !riverSpatialIndex, noLakes = !lakeSpatialIndex;
+  const partialFluvial = noRivers !== noLakes;
+  if (partialFluvial) parts.push(noRivers ? 'rivers (no data; lakes only)' : 'lakes (no data; rivers only)');
   if (!confluenceIndex) parts.push('river confluence adjustment (no data)');
+  if (!floodGeojsonCacheGlobal) parts.push('past flood record adjustment (no data)');
   if (parts.length === 0) return '';
-  const tail = hasMissing
+  const tail = (hasMissing || partialFluvial)
     ? ' The score reflects only the remaining mechanisms and may understate the hazard.'
     : '';
   return `Not evaluated: ${parts.join('; ')}.${tail}`;
@@ -2783,15 +2802,20 @@ function freezeRiskInfo(lat, lon) {
     if (d < nearestDist) { nearestDist = d; nearest = f.properties; }
   });
   if (!nearest) return null;
-  const scoreA = freezeScoreA(nearest.fdd_t_ref || 0);
-  const scoreB = freezeScoreB(nearest.cold_wave_severity || 0);
+  // 【2026年12月修正】欠損を0(=Low)と扱わない。両方欠けていれば「データなし」、
+  // 片方だけなら残りで計算し、その旨を表示する。
+  const hasA = typeof nearest.fdd_t_ref === 'number', hasB = typeof nearest.cold_wave_severity === 'number';
+  if (!hasA && !hasB) return null;
+  const scoreA = hasA ? freezeScoreA(nearest.fdd_t_ref) : 0;
+  const scoreB = hasB ? freezeScoreB(nearest.cold_wave_severity) : 0;
   const base = Math.max(scoreA, scoreB);
   const heatingFactor = freezeHeatingFactor(nearest.heating_days, lat, nearest.heating_days_8);
   const isSouth = heatingFactor > 1.0;
   const ratio = Math.min(1, base * heatingFactor);
   const tier = Math.min(4, Math.floor(ratio * 5));
   return {
-    tier, ratio, color: WARNING_TIER_COLORS[tier], valueLabel: ratio.toFixed(2),
+    tier, ratio, color: WARNING_TIER_COLORS[tier],
+    valueLabel: ratio.toFixed(2) + (hasA && hasB ? '' : ' — partial data, may understate'),
     fdd: nearest.fdd, fddTRef: nearest.fdd_t_ref, fddReturnPeriodYears: nearest.fdd_return_period_years,
     maxConsecFreezeDays: nearest.max_consec_freeze_days,
     coldWaveFreq: nearest.cold_wave_freq, coldWaveSeverity: nearest.cold_wave_severity, isSouth,
@@ -2969,6 +2993,19 @@ async function fetchElevations(locations) {
   }
 }
 
+// 【2026年12月追加】全データの読み込みが終わるまで評価を始めない。以前は起動直後に検索すると、
+// 未読込の台風・地震が「実績なし」と表示されていた。90秒待っても終わらない場合は先へ進み、
+// 読めていないハザードは「未評価」と表示する。
+const DATA_READY_TIMEOUT_MS = 90000;
+let hazardDataReady = Promise.resolve();
+let hazardDataSettled = false;
+function startHazardDataLoad() {
+  const loads = Promise.allSettled([loadEarthquakes(), loadFreeze(), buildTyphoonHazard(), buildWaterHazard()]);
+  const timeout = new Promise(resolve => setTimeout(resolve, DATA_READY_TIMEOUT_MS));
+  hazardDataReady = Promise.race([loads, timeout]).then(() => { hazardDataSettled = true; });
+}
+let queryToken = 0; // 連続して検索したとき、古い検索の結果で上書きしないための番号
+
 // queryPoint に渡す lat/lon は必ずWGS84。GCJ-02(高徳)・BD-09(百度)で入力された場合は
 // 呼び出し側(検索ボタン / レポート生成)で変換済みのため、この中では変換しない。
 // 標高タイル(data/elevation_tiles/)もWGS84基準なので、そのままタイルIDを算出してよい。
@@ -2984,6 +3021,12 @@ async function queryPoint(lat, lon) {
 
   lastQueriedLatLon = { lat, lon };
   syncReportLocationFromSearch(lat, lon);
+  const token = ++queryToken;
+  if (!hazardDataSettled) {
+    resultEl.innerHTML = '<div class="empty-card"><div class="ec-title">Loading hazard data…</div><div class="ec-text">The evaluation starts when all datasets are ready.</div></div>';
+    await hazardDataReady;
+    if (token !== queryToken) return;
+  }
 
   const locations = [{ latitude: lat, longitude: lon }];
 
@@ -3013,6 +3056,8 @@ async function queryPoint(lat, lon) {
         fetchElevations(gridLocations),
       ]);
     }
+
+    if (token !== queryToken) return;
 
     const centerElev = elevations[0];
 
@@ -3109,7 +3154,7 @@ async function queryPoint(lat, lon) {
       const info = earthquakeRiskInfo(lat, lon);
       hazards.push(info
         ? { key: 'earthquake', ratio: info.ratio, levelLabel: tierLabels[info.tier], sub: info.valueLabel }
-        : { key: 'earthquake', ratio: null, levelLabel: '', sub: 'No M5.0+ earthquake within 100km' });
+        : { key: 'earthquake', ratio: null, levelLabel: '', sub: earthquakeNoDataLabel() });
     }
 
     resultEl.innerHTML = pointResultHtml(lat, lon, hazards, { centerElev, depLabel, sel: [...overlaySel] });
@@ -3225,6 +3270,7 @@ async function queryPoint(lat, lon) {
     map.invalidateSize();
     centerOnPoint(lat, lon, Math.max(map.getZoom(), 13));
   } catch (e) {
+    if (token !== queryToken) return;
     resultEl.innerHTML = '<div class="empty-card"><div class="ec-title">Could not evaluate this point</div><div class="ec-text">Could not fetch elevation data. Please try again shortly.' + (elevTileErrors.size ? '<br><small>Tile errors: ' + Array.from(elevTileErrors.entries()).map(([k, v]) => k + ' — ' + escapeHtml(v)).join('; ') + '</small>' : '<br><small>Elevation tiles (JAXA) returned no value for ' + (elevLastMissing ? elevLastMissing.missing + ' of ' + elevLastMissing.total + ' sample points' : 'this point') + ' (tile file missing or unreadable); the external fallback API also failed.</small>') + '</div></div>';
   }
 }
@@ -3561,6 +3607,8 @@ const RPT_I18N = {
       freeze: `${tier} freeze hazard (${value})`,
     }[kind]),
     noDataEq: 'No M5.0+ earthquake within 100km',
+    eqUnavailable: 'Earthquake catalog unavailable — not evaluated',
+    eqWarning: 'Warning: the earthquake catalog could not be loaded, so earthquake hazard was not evaluated. This does not mean the hazard is low.',
     noDataFreeze: 'No freeze hazard data nearby',
     freezeSouthNote: 'Mild-winter region: buildings and pipes are rarely built for deep cold, so the freeze score is adjusted upward.',
     freezeNorthNote: 'Cold-winter region with a long heating season: heating and frost-proofing are normally in place, so the score is adjusted downward. Losses can still occur.',
@@ -3597,6 +3645,8 @@ const RPT_I18N = {
       freeze: `凍結ハザード:${tier}(${value})`,
     }[kind]),
     noDataEq: '半径100km以内にM5.0以上の地震なし',
+    eqUnavailable: '地震カタログを取得できないため未評価',
+    eqWarning: '警告:地震カタログを取得できなかったため、地震ハザードは評価していません。危険度が低いという意味ではありません。',
     noDataFreeze: '周辺に凍結ハザードデータなし',
     freezeSouthNote: '冬が温暖な地域:建物・配管が寒冷地仕様でないことが多いため、凍結スコアを上方補正しています。',
     freezeNorthNote: '寒冷地で暖房期間が長い地域:暖房・凍結対策が通常備わっているため、スコアを下方補正しています。損害が生じ得ないわけではありません。',
@@ -3633,6 +3683,8 @@ const RPT_I18N = {
       freeze: `冻结灾害等级:${tier}(${value})`,
     }[kind]),
     noDataEq: '100公里范围内无M5.0以上地震',
+    eqUnavailable: '无法获取地震目录,未评估',
+    eqWarning: '警告:无法获取地震目录,因此未评估地震风险。这并不表示风险较低。',
     noDataFreeze: '附近无冻结灾害数据',
     freezeSouthNote: '冬季温和地区:建筑与管道通常未按严寒标准建造,故冻结得分上调。',
     freezeNorthNote: '严寒且供暖期长的地区:通常具备供暖与防冻措施,故得分下调,但仍可能发生损失。',
@@ -3739,7 +3791,7 @@ async function computeReportData(lat, lon, lang) {
   const eqInfo = earthquakeRiskInfo(lat, lon);
   const earthquake = eqInfo
     ? { label: T.hazardLabel('earthquake', tierWords[eqInfo.tier], eqInfo.valueLabel), color: eqInfo.color, colors: EARTHQUAKE_TIER_COLORS, ratio: eqInfo.ratio }
-    : { label: T.noDataEq, color: NO_DATA_COLOR, colors: EARTHQUAKE_TIER_COLORS, ratio: null };
+    : { label: earthquakeGeojsonCache ? T.noDataEq : T.eqUnavailable, color: NO_DATA_COLOR, colors: EARTHQUAKE_TIER_COLORS, ratio: null };
 
   const frInfo = freezeRiskInfo(lat, lon);
   const freeze = frInfo
@@ -3869,6 +3921,10 @@ async function generateIntegratedReport() {
     if (err) { status.textContent = (loc.name ? `${loc.name}: ` : '') + err; return; }
   }
   btn.disabled = true;
+  if (!hazardDataSettled) {
+    status.textContent = 'Loading hazard data…';
+    await hazardDataReady;
+  }
   status.textContent = 'Computing hazard data…';
   const lang = document.querySelector('input[name="reportLang"]:checked').value;
 
@@ -3998,7 +4054,7 @@ async function renderReportView(results, lang) {
       <div class="rpt-footer">
         <b>${T.dataUsedTitle(today)}</b>
         ${provenanceRows.map(([k, v]) => `${k}: ${v}.`).join(' ')}
-        ${earthquakeFallbackLive ? '<b> Warning: the pre-generated earthquake catalog could not be loaded, so the earthquake figure reflects only the past 30 days and understates the hazard.</b>' : ''}
+        ${earthquakeFallbackLive ? `<b> ${T.eqWarning}</b>` : ''}
         <div style="margin-top:5px;">
           ${DATA_ATTRIBUTION.filter(([k]) => k !== 'Base map').map(([k, v]) => `${k}: ${v}`).join(' · ')}
         </div>
@@ -4212,7 +4268,7 @@ async function renderReportView(results, lang) {
         ${rptLegendBar(r.data.freeze.colors, r.data.freeze.ratio)}
         <span class="rpt-badge" style="background:${rptBadgeColors(r.data.freeze.color).bg}; color:${rptBadgeColors(r.data.freeze.color).text};">${r.data.freeze.label}</span>
         ${r.data.freeze.isSouth ? `<div class="rpt-comment">${T.freezeSouthNote}</div>` : (r.data.freeze.heatingFactor < 1 ? `<div class="rpt-comment">${T.freezeNorthNote}</div>` : '')}
-        ${typeof r.data.freeze.fddTRef === 'number' ? `
+        ${[r.data.freeze.fddTRef, r.data.freeze.maxConsecFreezeDays, r.data.freeze.coldWaveFreq].every(v => typeof v === 'number') ? `
         <div class="rpt-kv" style="margin-top:8px;">
           <div class="rpt-kv-item"><div class="rpt-kv-k">${FZ_LBL.spell}</div><div class="rpt-kv-v">${r.data.freeze.maxConsecFreezeDays.toFixed(1)} ${FZ_LBL.days}</div></div>
           <div class="rpt-kv-item"><div class="rpt-kv-k">${FZ_LBL.waves}</div><div class="rpt-kv-v">${r.data.freeze.coldWaveFreq.toFixed(2)}</div></div>
@@ -4434,10 +4490,7 @@ renderLayerBar();
 initShell();
 renderMethodology();
 updateLegend();
-loadEarthquakes();
-loadFreeze();
-buildTyphoonHazard();
-buildWaterHazard();
+startHazardDataLoad();
 
 // 地図タップは、以前はシングルタップで即検索していたが、地図を軽くタップ/パンする操作と
 // 誤操作しやすいため、長押し(500ms)専用に変更した。
